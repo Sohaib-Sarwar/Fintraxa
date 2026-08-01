@@ -1,0 +1,5 @@
+# Work log — Fintraxa
+
+Dated entries. Documentation only; no code is affected.
+
+- 2026-08-01 11:53 PKT — entry 1 of 4
