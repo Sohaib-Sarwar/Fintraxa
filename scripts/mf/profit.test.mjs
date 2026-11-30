@@ -224,3 +224,39 @@ test("today's value uses MUFAP's newest NAV even though MUFAP dates it forward",
   const past = analyzeFunds({ entries: [b], prices, start: '2026-07-01', end: '2026-10-31', today: '2026-11-08' });
   assert.equal(past.totals.value, 34525.03);
 });
+
+test('FIFO cost of units redeemed is to the paisa (AMC convention) and the cost of a holding is conserved', () => {
+  // One lot: 3 units for Rs 100.00 (33.333… each). Sell 1, then 1, then the last 1, each for Rs 40.
+  const b = E({ entry_type: 'purchase', trade_date: '2026-07-01', unit_delta: '3', nav: '33.3333', gross_amount: '100', net_amount: '100', cash_direction: 'investor_pays' });
+  const s1 = sell('2026-07-10', 1, 40, 40, 40);
+  const s2 = sell('2026-08-10', 1, 40, 40, 40);
+  const s3 = sell('2026-09-10', 1, 40, 40, 40);
+  const a = analyzeFunds({ entries: [b, s1, s2, s3], prices: [P(40, '2026-10-31')], ...FY });
+  // Cost of 1 of 3 units of 100.00 = 33.33 (rounded); then 1 of 2 units of 66.67 = 33.34 (66.67 / 2 = 33.335 → 33.34);
+  // the last unit takes the whole remaining 33.33. 33.33 + 33.34 + 33.33 = 100.00: nothing lost or invented.
+  assert.deepEqual(a.positions[0].sales.map((x) => x.cost), [33.33, 33.34, 33.33]);
+  assert.deepEqual(a.positions[0].sales.map((x) => x.gain), [6.67, 6.66, 6.67]);
+  // Every gain is exact in paisa, so the months add up to the total exactly.
+  assert.deepEqual(a.months.map((m) => m.net), [6.67, 6.66, 6.67, 0]);
+  assert.equal(a.totals.realized.gross, 20);
+  assert.equal(a.totals.realized.net, a.months.reduce((s, m) => Math.round((s + m.net) * 100) / 100, 0));
+});
+
+test('a partly redeemed lot keeps the rounding with the units still held (invested + cost sold = cost paid)', () => {
+  const b = E({ entry_type: 'purchase', trade_date: '2026-07-01', unit_delta: '7', nav: '14.2857', gross_amount: '100', net_amount: '100', cash_direction: 'investor_pays' });
+  const s = sell('2026-08-01', 3, 15, 45, 45);
+  const a = analyzeFunds({ entries: [b, s], prices: [P(15, '2026-10-31')], ...FY });
+  // 3 of 7 units of 100.00 = 42.857… → 42.86; the 4 units held carry 57.14. 42.86 + 57.14 = 100.00.
+  assert.equal(a.positions[0].sales[0].cost, 42.86);
+  assert.equal(a.totals.invested, 57.14);
+  assert.equal(a.totals.realized.gross, 2.14);
+});
+
+test('a lot priced only by units × NAV is costed to the paisa, so months, totals and snapshots still agree', () => {
+  // Two funds, each 1 unit at NAV 10.006 with no amount on the row → cost 10.01 each; both sold for 11 in August.
+  const noAmount = (fund) => E({ fund, entry_type: 'purchase', trade_date: '2026-07-01', unit_delta: '1', nav: '10.006', gross_amount: null, net_amount: null, cash_direction: 'investor_pays' });
+  const a = analyzeFunds({ entries: [noAmount('F1'), noAmount('F2'), sell('2026-08-01', 1, 11, 11, 11, 'F1'), sell('2026-08-02', 1, 11, 11, 11, 'F2')], ...FY });
+  // 11 − 10.01 = 0.99 each → 1.98 in August, in the total and in the month.
+  assert.equal(a.totals.realized.net, 1.98);
+  assert.equal(a.months.find((m) => m.month === '2026-08').net, 1.98);
+});

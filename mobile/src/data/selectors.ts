@@ -247,11 +247,13 @@ type LivePoint = { month: string; label: string; title: string; live: boolean; d
  *   points   valueSeries(...) month points for the period, oldest first
  *   live     { today, start/end: the period, value, invested } from the all-time analysis (exact decimals)
  *
- * Only when the period contains today. The month's realized stays the snapshots' sum (a flow, not a level).
+ * Only when the period contains today. `realized` (optional): the month's realized profit from the profit engine —
+ * the figure Passive income shows — so the hold card matches it before the server's recompute lands; without it the
+ * month keeps the snapshots' sum.
  * The current month is added when no snapshot exists for it yet (e.g. the 1st, before the night's run) and
  * something is held; months missing between the last snapshot and now stay missing (not invented as zero).
  */
-export function withLiveMonth<P extends LivePoint>(points: P[], live: { today: string; start?: string | null; end?: string | null; value: number; invested: number }): P[] {
+export function withLiveMonth<P extends LivePoint>(points: P[], live: { today: string; start?: string | null; end?: string | null; value: number; invested: number; realized?: number | null }): P[] {
   if ((live.end && live.end < live.today) || (live.start && live.start > live.today)) return points;
   const month = live.today.slice(0, 7);
   const value = r2(D(live.value));
@@ -260,18 +262,20 @@ export function withLiveMonth<P extends LivePoint>(points: P[], live: { today: s
   const i = points.findIndex((p) => p.month === month);
   if (i >= 0) {
     const out = points.slice();
-    out[i] = { ...points[i], live: true, date: live.today, value, invested, unrealized };
+    out[i] = { ...points[i], live: true, date: live.today, value, invested, unrealized, ...(live.realized != null ? { realized: r2(D(live.realized)) } : {}) };
     return out;
   }
   const last = points[points.length - 1];
-  if ((value === 0 && invested === 0) || (last && last.month > month)) return points;
+  // Nothing held and nothing realized this month: no bar is invented. A month that sold everything still shows.
+  const realizedNow = live.realized != null && Number(live.realized) !== 0;
+  if ((value === 0 && invested === 0 && !realizedNow) || (last && last.month > month)) return points;
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const MON_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const m = Number(month.slice(5, 7)) - 1;
   // Same shape as valueSeries' periodMeta.
   const point = {
     month, label: MON[m], tick: MON[m], title: `${MON_LONG[m]} ${month.slice(0, 4)} so far`,
-    live: true, date: live.today, value, invested, unrealized, realized: 0,
+    live: true, date: live.today, value, invested, unrealized, realized: live.realized != null ? r2(D(live.realized)) : 0,
   } as P;
   const out = [...points, point];
   // valueSeries' rule: more than 12 months → every tick carries its year ("Nov 26").

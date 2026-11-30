@@ -26,7 +26,7 @@
  */
 import Decimal from 'decimal.js';
 
-export const PROFIT_VERSION = 'mf-profit-2.0.0';
+export const PROFIT_VERSION = 'mf-profit-2.1.0'; // 2.1: FIFO cost of units redeemed to the paisa (AMC convention)
 export const UNREALIZED_CGT_RATE = '0.15';
 
 const ZERO = new Decimal(0);
@@ -50,6 +50,20 @@ const byTime = (a, b) => (a.trade_date < b.trade_date ? -1 : a.trade_date > b.tr
 export function liveEntries(entries) {
   const reversed = new Set(entries.filter((e) => e.reverses_entry_id).map((e) => e.reverses_entry_id));
   return entries.filter((e) => !e.reverses_entry_id && !reversed.has(e.id));
+}
+
+/**
+ * FIFO cost of `take` units out of one lot, to the paisa — as AMCs compute the cost of units redeemed (and so
+ * the capital gain and its CGT) on each transaction. Taking the whole lot takes its whole remaining cost, so the
+ * rounding stays with the units still held and the cost of a holding is conserved exactly.
+ * Every realized gain is then exact in paisa, so a fund's, a month's, a day's and the portfolio's realized
+ * figures add up to one another on every screen (before: each total rounded its own exact fractions and two
+ * screens could differ by a paisa — owner, 2026-11-30).
+ */
+export function costOfUnits(lot, take) {
+  if (lot.units.isZero()) return ZERO;
+  if (take.gte(lot.units)) return lot.cost;
+  return lot.cost.times(take).dividedBy(lot.units).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 }
 
 /**
@@ -78,7 +92,10 @@ export function replayHolding(list, componentsByEntry) {
     const t = e.entry_type;
 
     if (ADDS_UNITS.has(t) && du && du.gt(0)) {
+      // A lot's cost is money paid, to the paisa: units × NAV (a row with no amount) is rounded like any amount, so
+      // a later full-lot redemption still realizes a gain exact in paisa (SQA 2026-11-30).
       let cost = gross ?? net ?? (nav ? du.times(nav) : null);
+      if (cost !== null) cost = cost.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
       let costKnown = cost !== null;
       if (t === 'bonus_units') { cost = ZERO; costKnown = true; }
       if (t === 'transfer_in' && gross === null) { costKnown = false; flags.add('transfer_in_cost_unknown'); }
@@ -94,7 +111,7 @@ export function replayHolding(list, componentsByEntry) {
       while (need.gt(0) && lots.length) {
         const lot = lots[0];
         const take = Decimal.min(need, lot.units);
-        const part = lot.units.isZero() ? ZERO : lot.cost.times(take).dividedBy(lot.units);
+        const part = costOfUnits(lot, take);
         if (!lot.costKnown) complete = false;
         cost = cost.plus(part);
         lot.cost = lot.cost.minus(part);
@@ -128,14 +145,14 @@ export function replayHolding(list, componentsByEntry) {
       withdrawals.push({ date: e.trade_date, amount: net ?? gross ?? ZERO });
     } else if (t === 'other_adjustment' && du && !du.isZero()) {
       if (du.gt(0)) {
-        lots.push({ date: e.trade_date, units: du, cost: gross ?? ZERO, costKnown: gross !== null, entryId: e.id });
+        lots.push({ date: e.trade_date, units: du, cost: gross ? gross.toDecimalPlaces(2, Decimal.ROUND_HALF_UP) : ZERO, costKnown: gross !== null, entryId: e.id });
         if (gross === null) flags.add('opening_cost_unknown');
       } else {
         let need = du.abs();
         while (need.gt(0) && lots.length) {
           const lot = lots[0];
           const take = Decimal.min(need, lot.units);
-          lot.cost = lot.cost.minus(lot.cost.times(take).dividedBy(lot.units));
+          lot.cost = lot.cost.minus(costOfUnits(lot, take));
           lot.units = lot.units.minus(take);
           need = need.minus(take);
           if (lot.units.lte(0)) lots.shift();

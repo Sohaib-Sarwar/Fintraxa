@@ -188,6 +188,8 @@ const NUM = (cols: string[]) => cols.map((c) => `${c}::float8`).join(', ');
 const SNAP_COLS = `snap_date, ${NUM(['funds_value', 'funds_cost', 'funds_unrealized', 'funds_realized_day', 'stocks_value', 'stocks_cost', 'stocks_unrealized', 'stocks_realized_day', 'savings', 'net_worth'])}`;
 let catchUpAsked = false;
 let runInFlight: Promise<boolean> | null = null;
+/** One forced run queued behind the one in flight; further forced calls share it. */
+let forcedNext: Promise<boolean> | null = null;
 let runEndedAt = 0;
 /** What the last finished run was asked to clear (the pending from_date) and when it finished. */
 let settled: { pending: string; at: number } | null = null;
@@ -202,7 +204,7 @@ export const SNAPSHOT_SAME_PENDING_MS = 10 * 60_000;
 
 /** Test hook: forget the session's run state. */
 export function resetSnapshotRunState() {
-  runInFlight = null; runEndedAt = 0; settled = null; catchUpAsked = false;
+  runInFlight = null; forcedNext = null; runEndedAt = 0; settled = null; catchUpAsked = false;
 }
 
 /**
@@ -213,7 +215,11 @@ export function resetSnapshotRunState() {
  */
 export function requestSnapshotRun({ force = false, pending = null as string | null } = {}): Promise<boolean> {
   // A forced request (new prices just saved) must not reuse a run that read the old ones: queue one after it.
-  if (runInFlight) return force ? runInFlight.then(() => requestSnapshotRun({ force: true })) : runInFlight;
+  if (runInFlight) {
+    if (!force) return runInFlight;
+    forcedNext ??= runInFlight.then(() => { forcedNext = null; return requestSnapshotRun({ force: true }); });
+    return forcedNext;
+  }
   const now = Date.now();
   if (!force && now - runEndedAt < SNAPSHOT_RUN_GAP_MS) return Promise.resolve(false);
   if (!force && pending && settled?.pending === pending && now - settled.at < SNAPSHOT_SAME_PENDING_MS) return Promise.resolve(false);

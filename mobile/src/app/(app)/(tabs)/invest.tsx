@@ -40,10 +40,11 @@ type InvestBar = ValuePoint & { key: string };
 /**
  * Month bars for one side, built with the web's own functions exactly like its dashboards:
  * valueSeries(assetRows(snapshots, side, the period's analysis), { period: 'month', range, fillGaps }),
- * then the current month takes the live value / invested shown on the card above (withLiveMonth) — snapshots
+ * then the current month takes the live value / invested shown on the card above and, for funds, the month's realized
+ * profit from the engine (the Passive income figure) (withLiveMonth) — snapshots
  * are written nightly and after changes, so on their own they lag a statement import or a new NAV.
  */
-function useInvestBars(side: 'funds' | 'stocks', analysis: unknown, now: { value: number; invested: number } | undefined) {
+function useInvestBars(side: 'funds' | 'stocks', analysis: unknown, now: { value: number; invested: number } | undefined, monthRealized?: number | null) {
   const snaps = useSnapshots();
   const { range } = usePeriod();
   const today = todayIso();
@@ -54,9 +55,9 @@ function useInvestBars(side: 'funds' | 'stocks', analysis: unknown, now: { value
       period: 'month', start: range.start, end: range.end, today, fillGaps: true,
     });
     const live = snaps.data && liveValue != null && liveInvested != null
-      ? withLiveMonth(pts, { today, start: range.start, end: range.end, value: liveValue, invested: liveInvested }) : pts;
+      ? withLiveMonth(pts, { today, start: range.start, end: range.end, value: liveValue, invested: liveInvested, realized: monthRealized }) : pts;
     return live.slice(-CHART_MONTHS).map((pt) => ({ ...pt, key: pt.month }));
-  }, [snaps.data, side, analysis, range.start, range.end, today, liveValue, liveInvested]);
+  }, [snaps.data, side, analysis, range.start, range.end, today, liveValue, liveInvested, monthRealized]);
 }
 
 /**
@@ -148,7 +149,10 @@ function Funds({ fundsQ: funds, fundsFy, fill }: { fy: number; fundsQ: FundsQ; f
   const p = useTheme();
   const hidden = useHidden();
   const a = funds.analysis;
-  const bars = useInvestBars('funds', fundsFy.analysis, funds.analysis?.totals);
+  // This month's realized from the engine over the chosen period (as the bars clip to it) — what Passive income shows.
+  const thisMonth = todayIso().slice(0, 7);
+  const monthRealized = fundsFy.analysis?.months.find((m) => m.month === thisMonth)?.net ?? null;
+  const bars = useInvestBars('funds', fundsFy.analysis, funds.analysis?.totals, monthRealized);
   if (!a || !a.allPositions.length) return <Card><EmptyState icon={<LineChart size={34} color={p.muted} />} title="No funds yet" body="Upload a fund statement with the + button." action="Upload a statement" onAction={() => router.push('/upload')} /></Card>;
   const open = a.positions.filter((x) => x.isOpen).sort((x, y) => (y.value ?? 0) - (x.value ?? 0));
   const t = a.totals;

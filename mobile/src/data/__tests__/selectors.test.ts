@@ -157,11 +157,19 @@ describe('withLiveMonth (Invest bars: current month = the live card figures)', (
   const today = '2026-11-30';
 
   test('replaces a stale current-month snapshot with the live value and invested; keeps the month realized', () => {
-    const pts = [pt('2026-10', 300000, 299000), pt('2026-11', 326494.78, 326171.14, 12.5, true)];
-    const out = withLiveMonth(pts, { today, end: '2027-06-30', value: 331210.4, invested: 330820.15 });
+    const pts = [pt('2026-10', 300000, 299000), pt('2026-11', 150000.5, 149800.25, 12.5, true)];
+    const out = withLiveMonth(pts, { today, end: '2027-06-30', value: 152340.75, invested: 151900.5 });
     expect(out[0]).toBe(pts[0]);
-    expect(out[1]).toMatchObject({ month: '2026-11', live: true, date: today, value: 331210.4, invested: 330820.15, unrealized: 390.25, realized: 12.5 });
-    expect(pts[1].value).toBe(326494.78); // input untouched
+    expect(out[1]).toMatchObject({ month: '2026-11', live: true, date: today, value: 152340.75, invested: 151900.5, unrealized: 440.25, realized: 12.5 });
+    expect(pts[1].value).toBe(150000.5); // input untouched
+  });
+
+  test("the month's realized comes from the engine when given (the Passive figure), even if the snapshots lag", () => {
+    const pts = [pt('2026-11', 150000.5, 149800.25, 900.4, true)];
+    const out = withLiveMonth(pts, { today, value: 1, invested: 1, realized: 1210.65 });
+    expect(out[0].realized).toBe(1210.65);
+    expect(withLiveMonth([pt('2026-10', 1, 1)], { today, value: 5, invested: 4, realized: 12.5 }).at(-1)?.realized).toBe(12.5);
+    expect(withLiveMonth(pts, { today, value: 1, invested: 1, realized: null })[0].realized).toBe(900.4);
   });
 
   test('unrealized uses exact decimals', () => {
@@ -184,6 +192,11 @@ describe('withLiveMonth (Invest bars: current month = the live card figures)', (
     const out = withLiveMonth(twelve, { today, value: 1, invested: 1 });
     expect(out.map((p) => p.tick)).toEqual([...months.map((m, i) => `${MON[i]} ${m.slice(2, 4)}`), 'Nov 26']);
     expect(withLiveMonth(twelve.slice(1), { today, value: 1, invested: 1 }).at(-1)?.tick).toBe('Nov'); // 12 bars: no year
+  });
+
+  test('everything sold this month before a snapshot exists: the month still shows its realized', () => {
+    const out = withLiveMonth([pt('2026-10', 100, 90)], { today, value: 0, invested: 0, realized: 7.25 });
+    expect(out.at(-1)).toMatchObject({ month: '2026-11', value: 0, invested: 0, realized: 7.25 });
   });
 
   test('nothing held and no snapshot for the month: no bar is invented', () => {
