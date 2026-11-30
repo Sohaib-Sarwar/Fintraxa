@@ -7,6 +7,7 @@ import { useInvestView, type InvestView } from '@/features/nav/investView';
 import { assetRows, valueSeries, type ValuePoint } from '@/data/engines';
 import { useFundsAnalysis, useStocksAnalysis } from '@/data/portfolio';
 import { useSnapshots, useUid } from '@/data/queries';
+import { withLiveMonth } from '@/data/selectors';
 import { RangeButton } from '@/features/range/RangeButton';
 import { CHART_MONTHS, usePeriod } from '@/features/range/usePeriod';
 import { type DonutItem } from '@/features/today/AllocationDonut';
@@ -38,15 +39,24 @@ type InvestBar = ValuePoint & { key: string };
 
 /**
  * Month bars for one side, built with the web's own functions exactly like its dashboards:
- * valueSeries(assetRows(snapshots, side, the period's analysis), { period: 'month', range, fillGaps }).
+ * valueSeries(assetRows(snapshots, side, the period's analysis), { period: 'month', range, fillGaps }),
+ * then the current month takes the live value / invested shown on the card above (withLiveMonth) — snapshots
+ * are written nightly and after changes, so on their own they lag a statement import or a new NAV.
  */
-function useInvestBars(side: 'funds' | 'stocks', analysis: unknown) {
+function useInvestBars(side: 'funds' | 'stocks', analysis: unknown, now: { value: number; invested: number } | undefined) {
   const snaps = useSnapshots();
   const { range } = usePeriod();
   const today = todayIso();
-  return useMemo<InvestBar[]>(() => valueSeries(assetRows(snaps.data ?? [], side, analysis ?? undefined), {
-    period: 'month', start: range.start, end: range.end, today, fillGaps: true,
-  }).slice(-CHART_MONTHS).map((pt) => ({ ...pt, key: pt.month })), [snaps.data, side, analysis, range.start, range.end, today]);
+  const liveValue = now?.value;
+  const liveInvested = now?.invested;
+  return useMemo<InvestBar[]>(() => {
+    const pts = valueSeries(assetRows(snaps.data ?? [], side, analysis ?? undefined), {
+      period: 'month', start: range.start, end: range.end, today, fillGaps: true,
+    });
+    const live = snaps.data && liveValue != null && liveInvested != null
+      ? withLiveMonth(pts, { today, start: range.start, end: range.end, value: liveValue, invested: liveInvested }) : pts;
+    return live.slice(-CHART_MONTHS).map((pt) => ({ ...pt, key: pt.month }));
+  }, [snaps.data, side, analysis, range.start, range.end, today, liveValue, liveInvested]);
 }
 
 /**
@@ -138,7 +148,7 @@ function Funds({ fundsQ: funds, fundsFy, fill }: { fy: number; fundsQ: FundsQ; f
   const p = useTheme();
   const hidden = useHidden();
   const a = funds.analysis;
-  const bars = useInvestBars('funds', fundsFy.analysis);
+  const bars = useInvestBars('funds', fundsFy.analysis, funds.analysis?.totals);
   if (!a || !a.allPositions.length) return <Card><EmptyState icon={<LineChart size={34} color={p.muted} />} title="No funds yet" body="Upload a fund statement with the + button." action="Upload a statement" onAction={() => router.push('/upload')} /></Card>;
   const open = a.positions.filter((x) => x.isOpen).sort((x, y) => (y.value ?? 0) - (x.value ?? 0));
   const t = a.totals;
@@ -161,7 +171,7 @@ function Stocks({ stocks, stocksFy, fill }: { fy: number; stocks: StocksQ; stock
   const p = useTheme();
   const hidden = useHidden();
   const a = stocks.analysis;
-  const bars = useInvestBars('stocks', stocksFy.analysis);
+  const bars = useInvestBars('stocks', stocksFy.analysis, stocks.analysis?.totals);
   if (!a || !a.allPositions.length) return <Card><EmptyState icon={<LineChart size={34} color={p.muted} />} title="No shares yet" body="Upload a broker confirmation with the + button." action="Upload a confirmation" onAction={() => router.push('/upload')} /></Card>;
   const open = a.positions.filter((x) => x.isOpen).sort((x, y) => (y.value ?? 0) - (x.value ?? 0));
   const t = a.totals;

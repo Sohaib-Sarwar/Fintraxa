@@ -236,6 +236,48 @@ export function monthEndBarsFor(snaps: Snapshot[], live: { month: string; funds:
   return out;
 }
 
+type LivePoint = { month: string; label: string; title: string; live: boolean; date?: string; value: number; invested: number; unrealized: number; realized: number; tick?: string };
+
+/**
+ * Invest tab bars: the current month shows today's live value and invested — the figures on the card above it —
+ * not the last stored snapshot (owner, 2026-11-30: "the mutual fund bars don't update to the current value").
+ * A snapshot is written nightly and after changes, so between a statement import / NAV update and the next
+ * recompute it lags the live analysis; Home's bars already used the live figures (monthEndBarsFor).
+ *
+ *   points   valueSeries(...) month points for the period, oldest first
+ *   live     { today, start/end: the period, value, invested } from the all-time analysis (exact decimals)
+ *
+ * Only when the period contains today. The month's realized stays the snapshots' sum (a flow, not a level).
+ * The current month is added when no snapshot exists for it yet (e.g. the 1st, before the night's run) and
+ * something is held; months missing between the last snapshot and now stay missing (not invented as zero).
+ */
+export function withLiveMonth<P extends LivePoint>(points: P[], live: { today: string; start?: string | null; end?: string | null; value: number; invested: number }): P[] {
+  if ((live.end && live.end < live.today) || (live.start && live.start > live.today)) return points;
+  const month = live.today.slice(0, 7);
+  const value = r2(D(live.value));
+  const invested = r2(D(live.invested));
+  const unrealized = r2(D(live.value).minus(live.invested));
+  const i = points.findIndex((p) => p.month === month);
+  if (i >= 0) {
+    const out = points.slice();
+    out[i] = { ...points[i], live: true, date: live.today, value, invested, unrealized };
+    return out;
+  }
+  const last = points[points.length - 1];
+  if ((value === 0 && invested === 0) || (last && last.month > month)) return points;
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const MON_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const m = Number(month.slice(5, 7)) - 1;
+  // Same shape as valueSeries' periodMeta.
+  const point = {
+    month, label: MON[m], tick: MON[m], title: `${MON_LONG[m]} ${month.slice(0, 4)} so far`,
+    live: true, date: live.today, value, invested, unrealized, realized: 0,
+  } as P;
+  const out = [...points, point];
+  // valueSeries' rule: more than 12 months → every tick carries its year ("Nov 26").
+  return out.length > 12 ? out.map((p) => ({ ...p, tick: `${p.label} ${p.month.slice(2, 4)}` })) : out;
+}
+
 /** Net dividends received per calendar month (payment date), exact decimals: `{ '2026-10': 1234.5 }`. */
 export function dividendsByMonth(divs: Pick<Dividend, 'payment_date' | 'net_amount'>[]): Record<string, number> {
   const sums = new Map<string, Decimal>();

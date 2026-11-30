@@ -6,6 +6,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { fetch } from 'expo/fetch';
 import { utf8Decode } from './crypto';
 import { env } from './env';
+import { requestSnapshotRun } from '@/data/queries';
 import { supabase } from './supabase';
 
 export type RefreshEvent =
@@ -46,9 +47,8 @@ export async function refreshMyPrices(onEvent: (e: RefreshEvent) => void, signal
 
 export async function afterRefresh(qc: QueryClient) {
   await Promise.all(['psx-closes', 'mf-ledger', 'psx', 'mufap', 'market'].map((k) => qc.invalidateQueries({ queryKey: [k] })));
-  supabase.functions.invoke('portfolio-snapshot', { body: { mode: 'user' } })
-    .then(({ error }) => { if (!error) qc.invalidateQueries({ queryKey: ['snapshots'] }); })
-    .catch(() => {});
+  // New prices were just saved: recompute today's snapshot now (not throttled).
+  void requestSnapshotRun({ force: true });
 }
 
 /** Plain-language line for one progress event. */

@@ -150,7 +150,7 @@ read market data), `market/refreshPrices.js` (streaming), `mf/statementUpload.js
   `market_private` (`psx_summary_days`, `snapshot_requests`, held_symbols/held_funds), `fx_private.login_attempts`.
 
 **Client RPCs:** `delete_category`, `upcoming_dividend_approve` / `upcoming_dividend_decide`, `dividends_save` (merge-aware dividend insert: fills missing fields of an existing row, never a second amount; returns counts + `results` [{id, action added|completed|skipped}] per row; the apps classify report rows with the same rules first — `dividendMatches` in `lib/psx/dividends.js`), `market_feed_health`, `mf_approve_staged`, `mf_edit_staged`, `mf_set_review_status`,
-`mf_record_manual_entry`, `mf_edit_entry`, `mf_delete_entry`, `mf_delete_import`, `sync_passive_postings`, `username_available`.
+`mf_record_manual_entry`, `mf_edit_entry`, `mf_delete_entry`, `mf_delete_import`, `sync_passive_postings`, `username_available`, `snapshot_pending`.
 Service-only: `snapshot_work/done`, `psx_backfill_work/save`, `market_refresh_targets/save`, `dividend_scan_symbols`, `dividends_upcoming_sync`, `dividend_docs_unread/mark`, `username_login_*`, `admin_*`.
 
 **Edge Functions** (no `supabase/config.toml` — verify_jwt is set at deploy time):
@@ -181,7 +181,10 @@ Storage buckets: `mf-statements`, `avatars` (private, signed URLs).
 
 One nightly pipeline, ~7 runs a day (free-plan disk IO budget, `20261115120000`). Do not add frequent jobs: every
 run writes cron history + pg_net rows. Users' snapshots between nights come from the apps (today's row missing, or
-after a change → `portfolio-snapshot` mode user).
+after a change → `portfolio-snapshot` mode user). The phone asks `public.snapshot_pending()` (the caller's own dirty
+`from_date`, or null; authenticated only) on every snapshots read and, when set, requests a run — one at a time, at least a minute
+after the last one ended, and a pending date a finished run did not clear is not asked again for 10 minutes
+(`requestSnapshotRun` in `mobile/src/data/queries.ts`, tests `data/__tests__/snapshotRun.test.ts`; a price refresh forces one).
 
 Recompute a user's snapshots by hand:
 `insert into snapshot_private.dirty(user_id, from_date) values (…, '2000-01-01') on conflict (user_id) do update set from_date = least(snapshot_private.dirty.from_date, excluded.from_date); select snapshot_private.request_run();`
@@ -193,7 +196,7 @@ history (`20261107140000`), PSX dividends/confirmations (`20261108120000/130000`
 (`20261108140000/150000`), profiles + username login (`20261108160000`), daily snapshots (`20261108170000`),
 index benchmark (`20261109100000`), delete_category (`20261109101000`), backfill + feed health (`20261109110000`),
 price precision (`20261109120000`), market refresh (`20261110120000`, `…160000` AMC + schedule), mobile prefs + releases (`20261113120000`),
-dividends merge / upcoming (`20261122…`), report completion + scan counts (`20261126120000`), `dividends_save` results (`20261126130000`).
+dividends merge / upcoming (`20261122…`), report completion + scan counts (`20261126120000`), `dividends_save` results (`20261126130000`), `snapshot_pending` (`20261130120000`).
 `sql/` files are superseded — do not run.
 
 ## 9. Market data
@@ -283,7 +286,7 @@ TanStack Query, Zustand, supabase-js. **Runs in Expo Go** (no MMKV/Skia/Sentry y
 | `metro.config.js` | `@core/*` → `../src/lib/*` (**the web's own engine files, unchanged**); their bare imports (`decimal.js`) resolve from `mobile/node_modules` |
 | `src/data/engines.ts` | the one typing seam over the JS engines (analyzeFunds/Stocks, nccpl, summarize, dividends, staleFeeds…) |
 | `src/data/queries.ts` | every read; keys mirror the web (`ie-all-transactions`, `mf-ledger`, `stock-transactions`, `psx-closes`, `['psx','stocks']`…); market JSON slimmed before caching |
-| `src/data/portfolio.ts`, `selectors.ts` | engine-backed views (same inputs as the web hooks) + pure screen figures (day change, Today, Money month, needs-you, since-last-looked) |
+| `src/data/portfolio.ts`, `selectors.ts` | engine-backed views (same inputs as the web hooks) + pure screen figures (day change, Today, Money month, needs-you, since-last-looked; `withLiveMonth`: Invest bars' current month = the card's live value/invested) |
 | `src/data/mutations.ts` | add (optimistic, client UUID, offline-queued via persisted paused mutations), edit, delete-with-Undo (server delete after 5 s), prefs |
 | `src/lib/vault.ts`, `crypto.ts`, `supabase.ts` | AES-256-GCM session storage; key in SecureStore (bound to fingerprint in builds, "gate" mode in Expo Go); reads wait while locked |
 | `src/lib/queryClient.ts` | encrypted persisted cache (512 KB chunks), NetInfo/AppState wired into TanStack, per-user buster |
@@ -317,6 +320,7 @@ category glyphs map MUI names → MaterialIcons (`src/ui/categoryIcons.ts`, test
 
 Newest first. One line per change: date, commit (or "data"), what and why. Data fixes name the user only by role.
 
+- 2026-11-30 — Phone Invest bars now show the current value (owner: "mutual fund graph bars not updated to the current value of funds"). Cause: the bars read only `portfolio_snapshots`; the owner's statement imported at 14:06 PKT marked them dirty, but the phone requested a recompute only when today's row was missing, so the bar stayed at the 09:06 PKT run's figures until the night while the card above showed the live total. Fix: (1) `withLiveMonth` (selectors.ts, 6 tests) puts the live analysis value / invested on the current month's bar for funds and stocks (as Home's `monthEndBarsFor` already did; adds the month when no snapshot exists yet; not when the period does not contain today; the month's realized stays the snapshots' sum); (2) new RPC `snapshot_pending()` (migration `20261130120000`) and `useSnapshots` requests a run whenever the user is marked dirty (single-flight, 60 s after the last run ended, a pending date a finished run did not clear is not re-asked for 10 min; the launch catch-up joins rather than forces; 6 tests), so past months and realized catch up within about a minute of any change. Independent SQA review before push: no blockers; its should-fix items (throttle from run end, stuck dirty marker, double run on launch) and two nits (13th month's ticks get the year; no live bar for a period starting after today) were fixed. Web unchanged (same lag on its Dashboards — not yet fixed there).
 - 2026-11-28 — Phone only (owner: "undo the app receipt format for stocks, divs, funds — only for mobile app"): stock-trade, dividend and fund-entry receipts are back to the earlier full-screen black-glass card (`ui/ClassicReceipt.tsx` = the previous `Receipt`, logos 52/48 px as before), still with Download at the top right (captures the card; logos capture-safe). Income / expense / savings profit keep the bank-style slip; web receipts unchanged. JS only — ships over the air to build 7.
 - 2026-11-28 — Receipts redesigned like a bank slip, with Download at the top right, web and phone (owner: "add the Fintraxa logo, remove the extra spaces, see how bank receipts work, download as shown on screen, proper logos"). Phone: `ui/Receipt.tsx` rewritten (content-height slip on a solid face instead of the stretched `fill` glass card; brand bar with the mark; status chip with tick; notched perforation; reference + no-signature line), `ReceiptScreen` shared by `transaction/[id]`, `dividend/[id]`, `fund-entry/[id]`, `stock-trade/[id]` (loading / not-found too), Download → Gallery (native) or a PNG (web). New deps react-native-view-shot, expo-media-library (no plugin), modern-screenshot → **native fingerprint changes: CI builds a new APK, install it once**. Web: `components/Receipt.jsx` same slip layout (the 88 px centred mark is now a brand bar; the subject logo is ~40 px; income/expense show the category with its icon as the subject instead of a Category row), `ReceiptToolbar` puts Download + Close at the top right (Delete, Edit left), `lib/receipt.js` captures with modern-screenshot. Verified in headless Chrome: on screen vs downloaded PNG for stock (SVG logo), dividend, savings profit (bundled bank logo), fund (AMC logo) and expense (category glyph), /m and desktop, dark and light — html2canvas had dropped the status chip, hence the switch. Also fixed `src/app/__tests__/navigation.test.tsx`, failing since the tabs layout began hosting Reanimated overlays (Reanimated 4.7 cannot initialise under Jest; expo-router's testing library then mocks it as an empty object): a small stand-in fills that mock, overlays are stubbed, and the test now walks Home → Wallet → Invest → Passive and + → Expense. `ui/__tests__/receiptFormat.test.ts` (2). npm audit: no findings in the new packages; existing ones listed in the 2026-11-28 audit note below.
 - 2026-11-28 — Audit (npm audit --omit=dev): web 24 (12 high) — mostly build tooling (vite, rollup/terser, workbox, babel, postcss, esbuild, ws in the dev server) plus react-router (moderate) and lodash (high), almost all with non-breaking fixes via `npm audit fix` (not applied: needs a full build/verify run); mobile 21 moderate, all in jest / glob / minimatch tooling and expo's fingerprint dependency chain (fix only via breaking upgrades).
