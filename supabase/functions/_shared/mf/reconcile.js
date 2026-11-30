@@ -58,7 +58,9 @@ export function reconcileSection(section, events) {
     chain = {
       status: diff.isZero() ? 'exact' : diff.lte(tol) ? 'rounding' : 'material',
       opening: new Decimal(opening).toFixed(dp), movements: sum.toFixed(dp),
-      computed_closing: computed.toFixed(dp), printed_closing: closing.toFixed(dp),
+      // printed_closing keeps the closing's OWN printed precision (not padded to the rows'), so a 2-dp closing beside
+      // 4-dp rows is never mistaken for a 4-dp balance (it becomes a unit checkpoint — mf_unit_checkpoints).
+      computed_closing: computed.toFixed(dp), printed_closing: closing.toFixed(dpOf(section.closing.units)),
       difference: computed.minus(closing).toFixed(dp), tolerance: tol.toFixed(dp + 1),
       opening_assumed_zero: !section.opening,
     };

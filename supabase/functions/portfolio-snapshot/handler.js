@@ -42,6 +42,10 @@ export async function loadUserData(db, userId) {
     all(() => db.from('stock_dividends').select('payment_date, net_amount::text').eq('user_id', userId)),
   ]);
   const fundIds = [...new Set(entries.map((e) => e.fund_id))];
+  // Unit balances the statements printed (4 dp): the same checkpoints the screens apply.
+  const cp = fundIds.length ? await db.rpc('mf_unit_checkpoints', { p_user: userId }) : { data: [] };
+  if (cp.error) throw new Error(cp.error.message);
+  const checkpoints = (cp.data ?? []).map((c) => ({ ...c, units: String(c.units) }));
   // Public captured NAVs (user_id null) and this user's own statement NAVs; never another user's.
   const navs = fundIds.length
     ? await all(() => db.from('mf_nav_history').select('fund_id, nav_date, price::text, price_kind, source')
@@ -55,7 +59,7 @@ export async function loadUserData(db, userId) {
   for (const c of closes) (history[c.symbol] ??= []).push({ date: c.price_date, close: c.close });
   return {
     mf: {
-      entries, components,
+      entries, components, checkpoints,
       prices: navs.map((n) => ({ fund_id: n.fund_id, price: n.price, date: n.nav_date, source: n.source, kind: n.price_kind })),
       funds: Object.fromEntries(funds.map((f) => [f.id, f])),
       amcs: Object.fromEntries(amcs.map((a) => [a.id, a])),

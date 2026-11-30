@@ -35,6 +35,20 @@ async function fetchAll(build) {
   }
 }
 
+/**
+ * The unit balances statements printed (4 dp), per holding and date — the engine sets units to them when the ledger
+ * differs by rounding (UBL prints transaction units to 2 dp). Empty if unavailable: the figures then rest on the
+ * ledger alone, as before.
+ */
+async function unitCheckpoints() {
+  try {
+    const { data, error } = await supabase.rpc('mf_unit_checkpoints');
+    return error ? [] : (data ?? []).map((c) => ({ ...c, units: String(c.units) }));
+  } catch {
+    return [];
+  }
+}
+
 export function mfLedgerQuery(userId) {
   return {
     queryKey: [MF_LEDGER_KEY, userId],
@@ -56,7 +70,7 @@ export function mfLedgerQuery(userId) {
         ? await fetchAll(() => supabase.from('mf_nav_history').select('id, fund_id, nav_date, price::text, price_kind, source, imported_at')
           .in('fund_id', fundIds).order('nav_date').order('id'))
         : [];
-      return { entries, components, funds, amcs, accounts, navs };
+      return { entries, components, funds, amcs, accounts, navs, checkpoints: await unitCheckpoints() };
     },
   };
 }
@@ -139,7 +153,7 @@ export function useMfAnalysis(range, { amcId = 'all', fundId = 'all' } = {}) {
     const entries = d.entries.filter((e) => (fundId === 'all' || e.fund_id === fundId)
       && (amcId === 'all' || funds[e.fund_id]?.amc_id === amcId));
     // Pakistan's calendar day, not UTC's (which lags by five hours after midnight).
-    const a = analyzeFunds({ entries, components: d.components, prices, funds, amcs, start, end, today: todayIso() });
+    const a = analyzeFunds({ entries, components: d.components, prices, checkpoints: d.checkpoints ?? [], funds, amcs, start, end, today: todayIso() });
     const cgt = new Map();
     for (const c of d.components) if (c.component_type === 'cgt') cgt.set(c.entry_id, (cgt.get(c.entry_id) ?? 0) + Number(c.amount));
     for (const p of a.allPositions) {

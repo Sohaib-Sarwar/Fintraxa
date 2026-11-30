@@ -26,7 +26,7 @@
  */
 import Decimal from 'decimal.js';
 
-export const PROFIT_VERSION = 'mf-profit-2.1.0'; // 2.1: FIFO cost of units redeemed to the paisa (AMC convention)
+export const PROFIT_VERSION = 'mf-profit-2.2.0'; // 2.2: statement balance checkpoints (4-dp units); 2.1: FIFO cost redeemed to the paisa
 export const UNREALIZED_CGT_RATE = '0.15';
 
 const ZERO = new Decimal(0);
@@ -45,6 +45,53 @@ const r2 = (d) => (d === null ? null : Number(d.toFixed(2)));
 const positionKey = (e) => `${e.account_id}|${e.fund_id}|${e.unit_class ?? ''}`;
 const byTime = (a, b) => (a.trade_date < b.trade_date ? -1 : a.trade_date > b.trade_date ? 1 : 0)
   || ((a.seq ?? 0) - (b.seq ?? 0)) || String(a.created_at ?? '').localeCompare(String(b.created_at ?? ''));
+
+/**
+ * A statement's printed unit balance (4 dp), applied on its last day as a checkpoint. UBL prints each transaction's
+ * units to 2 dp and allots them from NAVs carried to more decimals than it prints, so Σ printed units drifts from
+ * the true balance by a few thousandths; the balance itself is exact. Applied only when the gap is rounding-sized:
+ * more means a row is missing and is flagged, never forced. Cost is unchanged (the fraction cost nothing extra).
+ */
+const CHECKPOINT = 'unit_checkpoint';
+const CHECKPOINT_UNITS = ROUNDING_UNITS;
+export const isCheckpoint = (e) => e?.entry_type === CHECKPOINT;
+
+/**
+ * Ledger rows + statement balance checkpoints ({ account_id, fund_id, unit_class, as_of, units }) as synthetic rows,
+ * last of their day, for holdings that have rows. Screens never list them (isCheckpoint).
+ */
+/** Decimals as written ("0.1150" → 4, "9.28" → 2): balances arrive as the printed text, rows as stored. */
+const sigDp = (v) => { const t = String(v ?? ''); return t.includes('.') ? t.split('.')[1].length : 0; };
+
+export function withCheckpoints(entries, checkpoints = []) {
+  if (!checkpoints?.length) return entries;
+  // Per holding: its first day and the finest precision its own rows carry. A balance before the first row has
+  // nothing to apply to; a balance printed coarser than the rows (100.12 beside 4-dp units) would lose precision.
+  const first = new Map(); const dp = new Map();
+  for (const e of entries) {
+    const k = positionKey(e);
+    if (!first.has(k) || e.trade_date < first.get(k)) first.set(k, e.trade_date);
+    dp.set(k, Math.max(dp.get(k) ?? 0, sigDp(e.unit_delta)));
+  }
+  const extra = checkpoints
+    .filter((c) => c?.as_of && c.units !== null && c.units !== undefined && first.has(positionKey(c)))
+    .filter((c) => String(c.as_of).slice(0, 10) >= first.get(positionKey(c)))
+    .filter((c) => sigDp(c.units) >= (dp.get(positionKey(c)) ?? 0) || new Decimal(String(c.units)).isZero())
+    .map((c) => ({
+      id: `checkpoint:${positionKey(c)}:${c.as_of}`, account_id: c.account_id, fund_id: c.fund_id, unit_class: c.unit_class,
+      entry_type: CHECKPOINT, trade_date: String(c.as_of).slice(0, 10), seq: Number.MAX_SAFE_INTEGER, created_at: '',
+      checkpoint_units: String(c.units),
+    }));
+  return extra.length ? [...entries, ...extra] : entries;
+}
+
+/**
+ * Units held after a replay. Under 0.01 units is rounding dust (nothing held) unless the AMC's latest printed balance
+ * says so: then even 0.0001 units count (an AMC printing a 0.0001-unit balance values it; owner, 2026-11-30: not a paisa off).
+ */
+export function heldUnits(r) {
+  return r.units.gt(DUST_UNITS) || (r.confirmed && r.units.gt(0)) ? r.units : ZERO;
+}
 
 /** Reversed entries and their reversals cancel out; neither is part of the history. */
 export function liveEntries(entries) {
@@ -79,6 +126,7 @@ export function replayHolding(list, componentsByEntry) {
   const withdrawals = [];   // { date, amount }  money paid out (sales, cash dividends, cash refunds)
   const flags = new Set();
   let units = ZERO;
+  let confirmed = false;    // the units equal the AMC's latest printed balance (a checkpoint, nothing since)
 
   for (const e of [...list].sort(byTime)) {
     const comps = componentsByEntry.get(e.id) ?? [];
@@ -90,6 +138,7 @@ export function replayHolding(list, componentsByEntry) {
     const net = D(e.net_amount);
     const nav = D(e.nav);
     const t = e.entry_type;
+    if (t !== CHECKPOINT) confirmed = false;
 
     if (ADDS_UNITS.has(t) && du && du.gt(0)) {
       // A lot's cost is money paid, to the paisa: units × NAV (a row with no amount) is rounded like any amount, so
@@ -143,6 +192,38 @@ export function replayHolding(list, componentsByEntry) {
       const amt = refunds.gt(0) ? refunds : (gross ?? net ?? ZERO);
       taxEvents.push({ date: e.trade_date, entryId: e.id, amount: amt.negated() });
       withdrawals.push({ date: e.trade_date, amount: net ?? gross ?? ZERO });
+    } else if (t === CHECKPOINT) {
+      const target = D(e.checkpoint_units);
+      const diff = target.minus(units);
+      if (diff.isZero()) { confirmed = true; flags.delete('units_differ_from_statement'); continue; }
+      if (diff.abs().gt(CHECKPOINT_UNITS)) { flags.add('units_differ_from_statement'); confirmed = false; continue; }
+      flags.delete('units_differ_from_statement');
+      if (diff.gt(0)) {
+        lots.push({ date: e.trade_date, units: diff, cost: ZERO, costKnown: true, entryId: e.id });
+      } else {
+        // Fewer units than the ledger: trim the newest lots. Their cost stays counted (it was paid): on the newest
+        // lot left; if none is left, as a cost realized on this day (booked here, not inside an earlier sale, so
+        // every range, month and snapshot sees it on the same date).
+        let need = diff.abs(); let orphan = ZERO;
+        for (let i = lots.length - 1; i >= 0 && need.gt(0); i -= 1) {
+          const lot = lots[i];
+          const take = Decimal.min(need, lot.units);
+          lot.units = lot.units.minus(take);
+          need = need.minus(take);
+          if (lot.units.lte(0)) { orphan = orphan.plus(lot.cost); lots.splice(i, 1); }
+        }
+        if (orphan.gt(0)) {
+          if (lots.length) lots[lots.length - 1].cost = lots[lots.length - 1].cost.plus(orphan);
+          else {
+            realizations.push({
+              date: e.trade_date, entryId: e.id, type: CHECKPOINT, adjustment: true, units: diff.abs(), proceeds: ZERO,
+              cost: orphan, gain: orphan.negated(), cgt: ZERO, deductions: ZERO, complete: true,
+            });
+          }
+        }
+      }
+      units = target;
+      confirmed = true;
     } else if (t === 'other_adjustment' && du && !du.isZero()) {
       if (du.gt(0)) {
         lots.push({ date: e.trade_date, units: du, cost: gross ? gross.toDecimalPlaces(2, Decimal.ROUND_HALF_UP) : ZERO, costKnown: gross !== null, entryId: e.id });
@@ -161,7 +242,7 @@ export function replayHolding(list, componentsByEntry) {
       units = units.plus(du);
     }
   }
-  return { lots, units, realizations, taxEvents, income, deposits, withdrawals, flags };
+  return { lots, units, confirmed, realizations, taxEvents, income, deposits, withdrawals, flags };
 }
 
 /**
@@ -208,7 +289,7 @@ const MAX_MONTHS = 600;
 /** Holding state at a date: units, cost of units held, value, unrealized. */
 function stateAt(list, componentsByEntry, priceAt, fundId, date) {
   const r = replayHolding(list.filter((e) => e.trade_date <= date), componentsByEntry);
-  const units = r.units.gt(DUST_UNITS) ? r.units : ZERO;
+  const units = heldUnits(r);
   const cost = units.isZero() ? ZERO : r.lots.reduce((s, l) => s.plus(l.cost), ZERO);
   const costKnown = r.lots.every((l) => l.costKnown);
   const p = units.isZero() ? null : priceAt(fundId, date);
@@ -228,16 +309,17 @@ function stateAt(list, componentsByEntry, priceAt, fundId, date) {
  * @param {string} a.end            ISO date (clipped to today)
  * @param {string} [a.today]
  */
-export function analyzeFunds({ entries, components = [], prices = [], funds = {}, amcs = {}, start, end, today: todayIn }) {
+export function analyzeFunds({ entries, components = [], prices = [], checkpoints = [], funds = {}, amcs = {}, start, end, today: todayIn }) {
   const today = todayIn ?? new Date().toISOString().slice(0, 10);
   const endEff = end && end < today ? end : today;
-  const live = liveEntries(entries);
+  const real = liveEntries(entries);
+  const live = withCheckpoints(real, checkpoints);
   const componentsByEntry = new Map();
   for (const c of components) {
     if (!componentsByEntry.has(c.entry_id)) componentsByEntry.set(c.entry_id, []);
     componentsByEntry.get(c.entry_id).push({ ...c, amount: new Decimal(String(c.amount)) });
   }
-  const priceAt = priceBook(prices, live, today);
+  const priceAt = priceBook(prices, real, today);
   const groups = new Map();
   for (const e of live) {
     const k = positionKey(e);
@@ -251,17 +333,19 @@ export function analyzeFunds({ entries, components = [], prices = [], funds = {}
     const atEnd = stateAt(list, componentsByEntry, priceAt, fundId, endEff);
     const r = atEnd.replay;
     const inRange = (x) => x.date >= start && x.date <= endEff;
-    const sales = r.realizations.filter(inRange);
-    const gross = sales.reduce((s, x) => s.plus(x.gain), ZERO).plus(sumAmounts(r.income, start, endEff));
+    const realizedIn = r.realizations.filter(inRange);
+    const sales = realizedIn.filter((x) => !x.adjustment);   // what the screens list and count as sales
+    const gross = realizedIn.reduce((s, x) => s.plus(x.gain), ZERO).plus(sumAmounts(r.income, start, endEff));
     const cgt = sumAmounts(r.taxEvents, start, endEff);
     // The same CGT split: what statements deducted vs what they refunded / reversed, in the range (cgt = paid − refunded).
     const taxIn = r.taxEvents.filter((x) => x.date >= start && x.date <= endEff);
     const cgtPaid = taxIn.filter((x) => x.amount.gt(0)).reduce((s, x) => s.plus(x.amount), ZERO);
     const cgtRefunded = taxIn.filter((x) => x.amount.lt(0)).reduce((s, x) => s.minus(x.amount), ZERO);
     const charges = sales.reduce((s, x) => s.plus(x.deductions), ZERO);
-    const tradedInRange = list.some((e) => e.trade_date >= start && e.trade_date <= endEff);
+    const rows = list.filter((e) => !isCheckpoint(e));
+    const tradedInRange = rows.some((e) => e.trade_date >= start && e.trade_date <= endEff);
     const before = list.filter((e) => e.trade_date < start);
-    const heldAtStart = before.length > 0 && replayHolding(before, componentsByEntry).units.gt(DUST_UNITS);
+    const heldAtStart = before.length > 0 && heldUnits(replayHolding(before, componentsByEntry)).gt(0);
     const fund = funds[fundId];
     const allTimeGain = r.realizations.reduce((s, x) => s.plus(x.gain), ZERO).plus(r.income.reduce((s, x) => s.plus(x.amount), ZERO));
     const allTimeCgt = r.taxEvents.reduce((s, x) => s.plus(x.amount), ZERO);
@@ -287,9 +371,9 @@ export function analyzeFunds({ entries, components = [], prices = [], funds = {}
       withdrawals: r2(sumAmounts(r.withdrawals, start, endEff)),
       lots: r.lots.map((l) => ({ date: l.date, units: Number(l.units.toFixed(4)), cost: r2(l.cost), costKnown: l.costKnown })),
       sales: sales.map((x) => ({ date: x.date, units: Number(x.units.toFixed(4)), proceeds: r2(x.proceeds), cost: r2(x.cost), gain: r2(x.gain), cgt: r2(x.cgt), complete: x.complete })),
-      entries: list,
-      firstDate: list.map((e) => e.trade_date).sort()[0] ?? null,
-      lastDate: list.map((e) => e.trade_date).sort().pop() ?? null,
+      entries: rows,
+      firstDate: rows.map((e) => e.trade_date).sort()[0] ?? null,
+      lastDate: rows.map((e) => e.trade_date).sort().pop() ?? null,
       flags: [...r.flags, ...(atEnd.units.gt(0) && !atEnd.price ? ['no_price'] : []), ...(atEnd.price && Date.parse(endEff) - Date.parse(atEnd.price.date) > 4 * 86_400_000 && atEnd.units.gt(0) ? ['price_outdated'] : [])],
     });
   }
@@ -308,6 +392,8 @@ export function analyzeFunds({ entries, components = [], prices = [], funds = {}
     realized: {
       gross: sum((p) => p.realized.gross), cgt: sum((p) => p.realized.cgt), charges: sum((p) => p.realized.charges),
       net: sum((p) => p.realized.net), sales: shown.reduce((s, p) => s + p.realized.sales, 0),
+      // cgt = paid − refunded: what statements deducted vs gave back (refunds, reversals) in the range.
+      cgtPaid: sum((p) => p.realized.cgtPaid), cgtRefunded: sum((p) => p.realized.cgtRefunded),
     },
     // Estimated CGT across holdings: 15% of the net unrealized gain, nothing on a net loss (losses
     // offset gains). Per holding it is 15% of that holding's gain, so the parts need not add up.
@@ -322,7 +408,7 @@ export function analyzeFunds({ entries, components = [], prices = [], funds = {}
 
   // Month by month inside the range: realized gross, CGT paid, net — what the statements settled that month.
   const months = [];
-  const firstData = live.map((e) => e.trade_date).sort()[0];
+  const firstData = real.map((e) => e.trade_date).sort()[0];
   if (firstData) {
     const from = start > firstData ? start : `${firstData.slice(0, 7)}-01`;
     for (let m = from.slice(0, 7); m <= endEff.slice(0, 7) && months.length < MAX_MONTHS; m = nextMonth(m)) {

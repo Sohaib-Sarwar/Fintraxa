@@ -73,7 +73,7 @@ export default function MFAnalytics() {
       {isMobile && <Box sx={{ display: 'flex', gap: 0.75, mb: 1.5 }}>{filters}</Box>}
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2, mb: 2 }}>
-        <GainCard kind="realized" net={tt.realized.net} gross={tt.realized.gross} tax={tt.realized.cgt} />
+        <GainCard kind="realized" net={tt.realized.net} gross={tt.realized.gross} tax={tt.realized.cgt} cgt={{ paid: tt.realized.cgtPaid, refunded: tt.realized.cgtRefunded }} />
         <GainCard kind="unrealized" net={tt.unrealized.net} gross={tt.unrealized.gross} tax={tt.unrealized.tax} />
       </Box>
 
@@ -116,7 +116,7 @@ export default function MFAnalytics() {
         )}
       </Box>
 
-      <FundDetailsDialog open={!!fund} onClose={() => setFund(null)} position={fund} rangeLabel={label} />
+      <FundDetailsDialog open={!!fund} onClose={() => setFund(null)} position={fund} />
     </Box>
   );
 }

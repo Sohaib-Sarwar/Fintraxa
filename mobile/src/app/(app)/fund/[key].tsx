@@ -1,12 +1,12 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { fetchedShort, fundStamp, type PriceStamp } from '@/data/engines';
+import { fundStamp, type PriceStamp } from '@/data/engines';
 import { useFundsAnalysis } from '@/data/portfolio';
 import { RangeButton } from '@/features/range/RangeButton';
 import { usePeriod } from '@/features/range/usePeriod';
 import { shortDate, todayIso } from '@/lib/dates';
-import { compactNumber, group, isLong, share, units } from '@/lib/format';
+import { compactNumber, group, isLong, share } from '@/lib/format';
 import { BlackGlass, GLASS_INK, GLASS_INK2, GlassStats } from '@/ui/BlackGlass';
 import { EmptyState, Skeleton } from '@/ui/feedback';
 import { useHidden } from '@/ui/Figures';
@@ -68,17 +68,18 @@ export default function FundDetail() {
 
       <BlackGlass style={styles.block}>
         <GlassStats items={[
-          { label: 'Units', value: units(x.units) },
-          // Owner, 2026-11-15: the current NAV and its date, not the cost per unit.
-          // Tap or long-press → when this price was fetched and where from (owner, 2026-11-22).
+          // The balance to 4 dp, as the AMC prints it (owner, 2026-11-30).
+          { label: 'Units', value: group(x.units, 4) },
+          // The current NAV (4 dp), not the cost per unit. No date line under it (owner, 2026-11-30); an old price still
+          // says so. Tap or long-press → the day it is for, when it was fetched and where from (owner, 2026-11-22).
           { label: 'Current NAV', value: x.price ? group(x.price.value, 4) : '—',
-            sub: x.price ? `${shortDate(x.price.date)}${x.price.stale ? ' · old' : ''}${fetchedShort(x.price.fetchedAt) ? ` · ${fetchedShort(x.price.fetchedAt)}` : ''}` : 'No price yet', subColor: x.price?.stale ? dark.warn : undefined,
+            sub: x.price ? (x.price.stale ? 'Old price' : undefined) : 'No price yet', subColor: x.price?.stale ? dark.warn : undefined,
             ...(x.price ? { onPress: () => setStamp(fundStamp(x.price, x.fundName)), onLongPress: () => setStamp(fundStamp(x.price, x.fundName)), hint: 'Shows when this price was fetched and where from' } : {}) },
           { label: 'Invested', value: rs(x.invested) },
-          { label: 'Realized', value: signed(realized), color: realized > 0 ? dark.pos : realized < 0 ? dark.neg : GLASS_INK, sub: `${period.label} · after CGT` },
+          { label: 'Realized', value: signed(realized), color: realized > 0 ? dark.pos : realized < 0 ? dark.neg : GLASS_INK, sub: 'after CGT' }, // the period is on the top-right selector (owner, 2026-11-30)
           // What the statements deducted and gave back in the period (owner, 2026-11-15: "clearly see the CGT paid and refunded").
           { label: 'CGT paid', value: (x.realized.cgtPaid ?? 0) ? `−${rs(x.realized.cgtPaid ?? 0)}` : rs(0), color: (x.realized.cgtPaid ?? 0) ? dark.neg : GLASS_INK, sub: 'on realized gains' },
-          { label: 'CGT refunded', value: (x.realized.cgtRefunded ?? 0) ? `+${rs(x.realized.cgtRefunded ?? 0)}` : rs(0), color: (x.realized.cgtRefunded ?? 0) ? dark.pos : GLASS_INK, sub: 'refunds and reversals' },
+          { label: 'CGT refunded', value: (x.realized.cgtRefunded ?? 0) ? `+${rs(x.realized.cgtRefunded ?? 0)}` : rs(0), color: (x.realized.cgtRefunded ?? 0) ? dark.pos : GLASS_INK },
         ]} />
       </BlackGlass>
 

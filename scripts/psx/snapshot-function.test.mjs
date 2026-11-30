@@ -67,8 +67,10 @@ test('run: asks the database who needs work, and marks each user done only after
   const db = fakeDb();
   const results = await run(db);
   assert.equal(results.length, 1);
-  assert.deepEqual(db.rpcs.map(([n]) => n), ['snapshot_work', 'snapshot_done']);
-  assert.deepEqual(db.rpcs[1][1], { p_user: U, p_started: 'T0' });
+  // The statements' 4-dp unit balances are read for that user only, between the work list and done.
+  assert.deepEqual(db.rpcs.map(([n]) => n), ['snapshot_work', 'mf_unit_checkpoints', 'snapshot_done']);
+  assert.deepEqual(db.rpcs[1][1], { p_user: U });
+  assert.deepEqual(db.rpcs[2][1], { p_user: U, p_started: 'T0' });
 });
 
 test('today is the Pakistan date', () => {

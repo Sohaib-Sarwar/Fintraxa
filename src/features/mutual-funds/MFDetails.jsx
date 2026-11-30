@@ -12,7 +12,7 @@ import PriceStampTip from '../../components/PriceStampTip';
  * the last day / 7 / 30 days, and realized vs unrealized. Sales, lots and the
  * full transaction list live on the Transactions page (where entries are edited).
  */
-export function FundDetailsDialog({ open, onClose, position: p, rangeLabel }) {
+export function FundDetailsDialog({ open, onClose, position: p }) {
   const t = useFx();
   const isMobile = useMediaQuery('(max-width:768px)');
   if (!p) return null;
@@ -43,7 +43,7 @@ export function FundDetailsDialog({ open, onClose, position: p, rangeLabel }) {
         <PeriodProfit assetType="mf" assetKey={p.key} />
 
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.5 }}>
-          <GainCard kind="realized" compact title={`Realized · ${rangeLabel ?? ''}`} net={p.realized.net} gross={p.realized.gross} tax={p.realized.cgt} />
+          <GainCard kind="realized" compact title="Realized" net={p.realized.net} gross={p.realized.gross} tax={p.realized.cgt} cgt={{ paid: p.realized.cgtPaid, refunded: p.realized.cgtRefunded }} />
           <GainCard kind="unrealized" compact title="Unrealized" net={p.unrealized.net} gross={p.unrealized.gross} tax={p.unrealized.tax} />
         </Box>
       </DialogContent>
