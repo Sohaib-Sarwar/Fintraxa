@@ -25,15 +25,58 @@ const NUM = (cols) => cols.map((c) => `${c}::float8`).join(', ');
 const PORTFOLIO_COLS = `snap_date, ${NUM(['funds_value', 'funds_cost', 'funds_unrealized', 'stocks_value', 'stocks_cost', 'stocks_unrealized', 'savings', 'net_worth', 'funds_realized_day', 'stocks_realized_day', 'realized_day', 'tax_day', 'stocks_flow_day', 'stocks_dividend_day', 'stocks_return_day'])}`;
 
 let catchUpAsked = false;
-/** Ask the function to bring this user's snapshots up to today (once per session). */
-export async function requestSnapshot({ force = false } = {}) {
-  if (catchUpAsked && !force) return null;
-  catchUpAsked = true;
-  const { data, error } = await supabase.functions.invoke('portfolio-snapshot', { body: { mode: 'user' } });
-  if (error) { console.warn('[snapshots] catch-up not available:', error.message); return null; }
-  return data;
+let inFlight = null;
+/** One forced run queued behind the one in flight; further forced calls share it. */
+let forcedNext = null;
+let endedAt = 0;
+/** What the last finished run was asked to clear (the pending from_date) and when it finished. */
+let settled = null;
+/** At most one recompute request a minute from this browser, counted from the end of the last run. */
+export const SNAPSHOT_RUN_GAP_MS = 60_000;
+/** A pending date a finished run could not clear is not asked again for this long (no loop). */
+export const SNAPSHOT_SAME_PENDING_MS = 10 * 60_000;
+
+/**
+ * Ask the function to bring this user's snapshots up to date (mode user). One at a time; at most once a minute
+ * unless `force` (a price refresh just saved new prices — never reuses a run that read the old ones).
+ * `pending` = the dirty date this run is meant to clear (snapshot_pending). Resolves truthy when a run finished.
+ * Same rules as the phone (mobile/src/data/queries.ts requestSnapshotRun).
+ */
+export function requestSnapshot({ force = false, pending = null } = {}) {
+  if (inFlight) {
+    if (!force) return inFlight;
+    forcedNext ??= inFlight.then(() => { forcedNext = null; return requestSnapshot({ force: true }); });
+    return forcedNext;
+  }
+  const now = Date.now();
+  if (!force && now - endedAt < SNAPSHOT_RUN_GAP_MS) return Promise.resolve(null);
+  if (!force && pending && settled?.pending === pending && now - settled.at < SNAPSHOT_SAME_PENDING_MS) return Promise.resolve(null);
+  inFlight = supabase.functions.invoke('portfolio-snapshot', { body: { mode: 'user' } })
+    .then(({ data, error }) => {
+      if (error) { console.warn('[snapshots] catch-up not available:', error.message); return null; }
+      if (pending) settled = { pending, at: Date.now() };
+      return data ?? true;
+    })
+    .catch(() => null)
+    .finally(() => { inFlight = null; endedAt = Date.now(); });
+  return inFlight;
 }
 
+/** The date this user's snapshots must be recomputed from (a change marked them), or null when they are current. */
+async function snapshotPending() {
+  try {
+    const { data, error } = await supabase.rpc('snapshot_pending');
+    return error ? null : (data ?? null);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Daily rows. Written nightly and after changes; between a change (statement import, trade, new NAV — triggers mark
+ * the user dirty) and the next run they lag the live figures, so each read also asks whether a recompute is pending
+ * and requests one (owner, 2026-11-30). If today's row is missing the function is asked once per session, as before.
+ */
 export function usePortfolioSnapshots() {
   const uid = useAuthStore((s) => s.user?.id);
   const qc = useQueryClient();
@@ -41,11 +84,19 @@ export function usePortfolioSnapshots() {
     queryKey: ['snapshots', 'portfolio', uid],
     enabled: !!uid,
     staleTime: 10 * 60_000,
-    queryFn: () => fetchAll(() => supabase.from('portfolio_snapshots').select(PORTFOLIO_COLS).eq('user_id', uid).order('snap_date')),
+    queryFn: async () => {
+      const [rows, pending] = await Promise.all([
+        fetchAll(() => supabase.from('portfolio_snapshots').select(PORTFOLIO_COLS).eq('user_id', uid).order('snap_date')),
+        snapshotPending(),
+      ]);
+      if (pending) requestSnapshot({ pending }).then((r) => { if (r) qc.invalidateQueries({ queryKey: ['snapshots'] }); });
+      return rows;
+    },
   });
   const last = q.data?.at(-1)?.snap_date;
   useEffect(() => {
-    if (!uid || !q.isSuccess || (last && last >= todayIso())) return;
+    if (!uid || !q.isSuccess || catchUpAsked || (last && last >= todayIso())) return;
+    catchUpAsked = true;
     requestSnapshot().then((r) => { if (r) qc.invalidateQueries({ queryKey: ['snapshots'] }); });
   }, [uid, q.isSuccess, last, qc]);
   return { rows: q.data ?? [], isLoading: q.isLoading, isError: q.isError };

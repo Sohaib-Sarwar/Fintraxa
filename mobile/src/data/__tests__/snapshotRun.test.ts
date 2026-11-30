@@ -84,3 +84,15 @@ test('force (new prices) skips the gap and queues after a run in flight', async 
   await expect(forced).resolves.toBe(true);
   expect(mockInvoke).toHaveBeenCalledTimes(2);
 });
+
+test('several forced requests during a run share one follow-up run', async () => {
+  let finish: (v: { error: null }) => void = () => {};
+  mockInvoke.mockImplementationOnce(() => new Promise((r) => { finish = r; }));
+  const first = requestSnapshotRun();
+  const f1 = requestSnapshotRun({ force: true });
+  const f2 = requestSnapshotRun({ force: true });
+  const f3 = requestSnapshotRun({ force: true });
+  finish({ error: null });
+  await Promise.all([first, f1, f2, f3]);
+  expect(mockInvoke).toHaveBeenCalledTimes(2);
+});
