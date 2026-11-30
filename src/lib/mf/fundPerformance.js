@@ -1,51 +1,56 @@
 /**
- * A fund's own performance — the fund's NAV, not your holding — for the latest day, month to date and fiscal year to
- * date (since 1 July), computed from the NAVs the app already has (statement prices, the AMC's own price page,
- * MUFAP captures and price refreshes), so it does not depend on MUFAP being reachable (owner, 2026-11-30). MUFAP's
- * published returns, when the feed has them, are shown beside it as an independent check.
+ * A fund's own performance — the fund's NAV, not your holding — over 1 day, month to date and fiscal year to date, by
+ * MUFAP's "Guidelines for Calculation of Return" (mufap.com.pk, MUFAP_Return_Methodology):
  *
- * Conventions (MUFAP's):
- *   absolute return     NAV_end ÷ NAV_start − 1
- *   annualized return   absolute × 365 ÷ calendar days between the two NAVs  (simple, not compounded)
- *   basis               money-market, income, fixed-return and debt funds report ANNUALIZED returns; equity, balanced,
- *                       asset-allocation, fund-of-funds and the like report ABSOLUTE returns (annualizing a day of an
- *                       equity fund would mislead, so it is not shown)
- *   Today               the latest NAV against the one before it
- *   MTD                 against the last NAV on or before the previous month's last day
- *   YTD                 against the last NAV on or before 30 June (Pakistan's fiscal year)
+ *   absolute return     (current NAV − starting NAV) ÷ starting NAV
+ *   annualized return   absolute × 365 ÷ n,  n = days since the starting NAV  (simple, not compounded)
+ *   starting NAV        the NAV at the start of the period: the day before (1 day), the previous month's last day
+ *                       (MTD), 30 June (fiscal YTD) — e.g. July–December runs 30 Jun → 31 Dec, n = 184
+ *   basis               money-market, income, aggressive-income and debt funds are annualized; equity, balanced,
+ *                       asset-allocation, fund-of-funds, index and the like are absolute
  *
- * A fund's NAV falls when it pays a distribution (most money-market funds in June). A window that holds a fall no
- * annualized fund makes in the ordinary way (> 0.30% in a day) is marked `distribution` and is not used as the
- * headline: MUFAP's figure, which adjusts for the payout, is shown instead (or nothing, when it is not available).
- * Ours also gives way to MUFAP when the app's prices inside the window are more than a week apart (a payout in a gap
- * cannot be seen), when MUFAP disagrees on exactly the same window, or when the fund keeps a fixed NAV (it pays its
- * return as units). MUFAP's figure is used only for the period our latest price belongs to, and neither is used once
- * more than a week old (owner, 2026-11-30, after QA). All arithmetic in exact decimals.
+ * Money-market funds price every calendar day and book weekend income unevenly, so a Friday → Monday change is NOT a
+ * one-day return (owner, 2026-11-30: it read higher than the declared return). Hence:
+ *   1. MUFAP's published figure (the official, payout-adjusted one) leads for the current period — the day, month
+ *      and fiscal year of the latest NAV; last month's MTD or last year's YTD is never shown as this one's.
+ *   2. Ours, from the NAVs the app holds, is used only for a later day or when MUFAP has nothing for the current
+ *      period (unreachable, late). Our 1 day needs two consecutive calendar days (equity funds may span a weekend: a
+ *      share price does not move while the market is shut); MTD and YTD start at the NAV of the period's start day —
+ *      exactly that day for an annualized fund, else no figure; an equity fund may use the last within a week.
+ *   3. A window with a one-day fall > 0.30% in an annualized fund holds a payout: no price-only figure is shown.
+ *   4. Nothing older than a week is shown; NAVs dated after today (published a day ahead) are left out.
+ * All arithmetic in exact decimals.
  */
 import Decimal from 'decimal.js';
 
 const DAY_MS = 86_400_000;
-/** A start NAV must be at most this many days before the period's start (weekends, holidays). */
+/** A fallback MTD/YTD start NAV may be at most this many days before the period's start. */
 const BASE_SLACK_DAYS = 7;
+/** Neither our NAVs nor MUFAP's figures are current once older than this (Eid holidays run ~5 days). */
+const STALE_DAYS = 7;
 /** A one-day fall larger than this, in an annualized-basis fund, is a distribution or a NAV reset. */
 const ANNUALIZED_DROP = new Decimal('-0.003');
-/**
- * MUFAP and our figure agree when within this many percentage points, plus what 4-dp NAV rounding alone can move the
- * figure. They are compared only when both start from the same NAV date: MUFAP's 1-day return starts the calendar day
- * before (funds that price at weekends), MTD at the previous month's last day, YTD at 30 June; ours starts at the last
- * NAV we hold on or before it, which on a Monday is often Friday's — a different window, equally correct.
- */
+/** Our figure on MUFAP's own dates matches it within this many pp, plus what 4-dp NAV rounding can move it. */
 const AGREE_PP = { annualized: 0.1, absolute: 0.02 };
-/** Neither our latest NAV nor MUFAP's figures are current once older than this (Eid holidays run ~5 days). */
-const STALE_DAYS = 7;
-/** Half a unit in the 4th decimal: how far a published NAV can sit from the true one. */
 const NAV_HALF_TICK = new Decimal('0.00005');
 
 const RANK = { mufap: 2, statement: 1 };
+const KEYS = ['day', 'mtd', 'ytd'];
+const LABEL = { day: '1 day', mtd: 'Month to date', ytd: 'Year to date' };
 const days = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS);
 const addDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 const pct = (d) => Number(d.times(100).toFixed(4));
 const fiscalYearOf = (iso) => { const [y, m] = iso.split('-').map(Number); return m >= 7 ? y : y - 1; };
+const weekend = (iso) => [0, 6].includes(new Date(`${iso}T00:00:00Z`).getUTCDay());
+/** Every day strictly between a and b is a Saturday or Sunday (Fri → Mon). */
+const onlyWeekendBetween = (a, b) => { for (let d = addDays(a, 1); d < b; d = addDays(d, 1)) if (!weekend(d)) return false; return true; };
+
+/** MUFAP's starting date for a period ending on `asOf`. */
+export function periodStart(key, asOf) {
+  if (key === 'day') return addDays(asOf, -1);
+  if (key === 'mtd') return addDays(`${asOf.slice(0, 7)}-01`, -1);
+  return `${fiscalYearOf(asOf)}-06-30`;
+}
 
 /** money market, income, fixed return, debt, cash → annualized; anything else → absolute. */
 export function basisOfCategory(category) {
@@ -70,8 +75,7 @@ export function navSeries(prices, fundId) {
     m.set(p.kind, new Decimal(String(p.price)).toString());
     kinds.set(p.date, m);
   }
-  const loaded = [...kinds.values()].some((m) => m.size > 1 && new Set(m.values()).size > 1);
-  if (loaded) {
+  if ([...kinds.values()].some((m) => m.size > 1 && new Set(m.values()).size > 1)) {
     const latest = own.reduce((a, b) => (b.date > a.date ? b : a));
     own = own.filter((p) => p.kind === latest.kind);
   }
@@ -90,148 +94,118 @@ function navOnOrBefore(series, iso, slack = BASE_SLACK_DAYS) {
   return best && days(best.date, iso) <= slack ? best : null;
 }
 
-/** Inside (from, to]: did the NAV fall unnaturally on any step, and what is the widest gap between two NAVs held? */
-function scan(series, from, to) {
+/** start → end NAV: dates, NAVs, absolute and annualized return; payouts and gaps inside it flagged. */
+function windowOf(series, start, end, basis) {
+  if (!start || !end || end.date <= start.date) return null;
+  const n = days(start.date, end.date);
+  const abs = end.price.dividedBy(start.price).minus(1);
   let prev = null; let drop = false; let gap = 0;
   for (const o of series) {
-    if (o.date > to) break;
-    if (prev && o.date > from) {
+    if (o.date > end.date) break;
+    if (prev && o.date > start.date) {
       if (o.price.dividedBy(prev.price).minus(1).lt(ANNUALIZED_DROP)) drop = true;
       gap = Math.max(gap, days(prev.date, o.date));
     }
     prev = o;
   }
-  return { drop, gap };
-}
-
-function windowOf(series, start, end, basis) {
-  if (!start || !end || end.date <= start.date) return null;
-  const d = days(start.date, end.date);
-  const abs = end.price.dividedBy(start.price).minus(1);
-  const { drop, gap } = scan(series, start.date, end.date);
-  const scale = basis === 'annualized' ? new Decimal(365).dividedBy(d) : new Decimal(1);
   return {
-    from: start.date, to: end.date, days: d,
+    from: start.date, to: end.date, days: n,
     fromNav: Number(start.price), toNav: Number(end.price),
     absolute: pct(abs),
-    annualized: basis === 'annualized' ? pct(abs.times(365).dividedBy(d)) : null,
+    annualized: basis === 'annualized' ? pct(abs.times(365).dividedBy(n)) : null,
     distribution: basis === 'annualized' && drop,
-    // A payout inside a gap of more than a week would not show as a one-day fall.
     sparse: basis === 'annualized' && gap > BASE_SLACK_DAYS,
-    // How far 4-dp rounding of the two NAVs alone can move the lead figure, in percentage points.
-    roundingPp: pct(NAV_HALF_TICK.times(2).dividedBy(start.price).times(scale)),
+    roundingPp: pct(NAV_HALF_TICK.times(2).dividedBy(start.price).times(basis === 'annualized' ? new Decimal(365).dividedBy(n) : 1)),
   };
 }
 
 /**
- * Returns from our own NAVs as at the latest NAV (or `asOf`, to compare with MUFAP on its date).
- * @returns {{ asOf: string, day, mtd, ytd } | null}
- *   each window: { from, to, days, fromNav, toNav, absolute, annualized, distribution, sparse, roundingPp } | null
+ * Our own figure for a period, by MUFAP's method. 1 day: the latest pair of NAVs one calendar day apart (equity funds
+ * may span a weekend: a share price does not move while the market is shut). MTD / YTD: the latest NAV against the
+ * NAV of the period's start day — for an annualized fund exactly that day (a Friday NAV before a month-end weekend
+ * leaves the weekend's unevenly booked income in, the same error as Friday → Monday); an equity fund may use the last
+ * NAV within a week before it.
  */
-export function navReturns(series, { basis, asOf } = {}) {
-  const upTo = asOf ? series.filter((o) => o.date <= asOf) : series;
-  const end = upTo.at(-1);
-  if (!end) return null;
-  if (asOf && end.date !== asOf) return null;   // no NAV on that exact day: nothing to compare
-  const prev = upTo.at(-2) ?? null;
-  const monthStart = `${end.date.slice(0, 7)}-01`;
-  const fyStart = `${fiscalYearOf(end.date)}-07-01`;
-  return {
-    asOf: end.date,
-    day: prev && days(prev.date, end.date) <= BASE_SLACK_DAYS ? windowOf(series, prev, end, basis) : null,
-    mtd: windowOf(series, navOnOrBefore(upTo, addDays(monthStart, -1)), end, basis),
-    ytd: windowOf(series, navOnOrBefore(upTo, addDays(fyStart, -1)), end, basis),
-  };
+export function ourWindow(series, key, basis) {
+  if (!series.length) return null;
+  if (key === 'day') {
+    const floor = addDays(series.at(-1).date, -STALE_DAYS);
+    for (let i = series.length - 1; i > 0 && series[i].date >= floor; i -= 1) {
+      const [a, b] = [series[i - 1].date, series[i].date];
+      if (days(a, b) === 1 || (basis === 'absolute' && onlyWeekendBetween(a, b))) return windowOf(series, series[i - 1], series[i], basis);
+    }
+    return null;
+  }
+  const end = series.at(-1);
+  const startIso = periodStart(key, end.date);
+  return windowOf(series, navOnOrBefore(series, startIso, basis === 'annualized' ? 0 : BASE_SLACK_DAYS), end, basis);
 }
 
-/** Why a row leads with what it does — one wording for phone and web. */
+/** Why a row has no figure, or a weaker one — one wording for phone and web. */
 export const PERF_NOTES = {
-  'no-start': 'Shown from MUFAP: the app has no price for the start of this period.',
-  distribution: "The NAV fell more than 0.30% in one day in this period — usually a payout — so MUFAP's payout-adjusted figure is shown.",
-  'distribution-none': 'The NAV fell more than 0.30% in one day in this period — usually a payout — so a price-only return is not shown.',
-  differs: "On the same dates the price-only return differs from MUFAP's — usually a payout — so MUFAP's figure is shown.",
-  sparse: "The app has few prices between these dates, so a payout in between could not be seen; MUFAP's figure is shown.",
-  'sparse-ours': 'The app has few prices between these dates; a payout in between would not show here.',
-  fixed: 'This fund keeps its NAV fixed and pays its return as new units, so its price shows no return.',
-  stale: "The app's latest price for this fund is more than a week old.",
+  sparse: 'Few prices in this period: a payout would not show.',
+  payout: 'The fund paid out in this period.',
+  fixed: 'Fixed NAV: returns are paid as units.',
+  stale: 'No recent price.',
 };
 
 /**
- * Everything the screens show: our figures, MUFAP's, and whether they agree.
  * @param {object} a
  * @param {object[]} a.prices   price observations (as the profit engine gets them)
  * @param {string} a.fundId
  * @param {string|null} [a.category]
  * @param {object|null} [a.quote]  MUFAP feed row: { return_basis, returns: { d1, mtd, ytd }, returns_as_of }
  * @param {string|null} [a.today]  ISO date; NAVs dated after it (published a day ahead) are left out
- * @returns {{ basis, latest, stale, fixed, ours, mufap, rows } | null}
- *   rows: [{ key: 'day'|'mtd'|'ytd', label, ours: window|null, mufap: number|null, value: number|null,
- *            source: 'ours'|'mufap'|null, agree: boolean|null (null = not comparable: different window, or missing),
+ * @returns {{ basis, latest, stale, fixed, mufap, rows } | null}
+ *   rows: [{ key: 'day'|'mtd'|'ytd', label, value (percent; annualized for annualized funds), source: 'mufap'|'ours'|null,
+ *            from, to, days, nav: { from, to, absolute } | null (when the app holds both NAVs of the shown window),
+ *            mufap (MUFAP's figure, any period), agree (ours on MUFAP's exact dates matches it; null = cannot check),
  *            note: keyof PERF_NOTES | null }]
- *   value is the figure to lead with (annualized for annualized-basis funds, else absolute), in percent.
  */
 export function fundPerformance({ prices, fundId, category = null, quote = null, today = null }) {
-  // NAVs dated after today are tomorrow's (AMCs publish the next day's price the evening before; MUFAP dates them
-  // forward). Performance is as at today: otherwise tonight's "month to date" would already be next month's.
   const series = navSeries(prices, fundId).filter((o) => !today || o.date <= today);
   const basis = quote?.return_basis === 'annualized' || quote?.return_basis === 'absolute' ? quote.return_basis : basisOfCategory(category);
-  const all = navReturns(series, { basis });
   const fresh = (iso) => !today || (iso <= today && days(iso, today) <= STALE_DAYS);
-  const stale = !!all && !fresh(all.asOf);
-  const ours = all && !stale ? all : null;
-  // A fund that keeps its NAV fixed (daily-dividend plans) shows no return in its price at all.
-  const fixed = series.length >= 3 && series.every((o) => o.price.equals(series[0].price));
-
+  const latest = series.at(-1)?.date ?? null;
+  const stale = !!latest && !fresh(latest);
+  // A fund that keeps its NAV fixed (daily-dividend plans) shows no return in its price at all. A money-market NAV
+  // accrues daily, so two equal prices already say so; an equity fund needs three.
+  const fixed = series.length >= (basis === 'annualized' ? 2 : 3) && series.every((o) => o.price.equals(series[0].price));
   const r = quote?.returns ?? null;
   const asOf = r && quote?.returns_as_of ? String(quote.returns_as_of).slice(0, 10) : null;
   const mufap = asOf && fresh(asOf) ? { asOf, day: r.d1 ?? null, mtd: r.mtd ?? null, ytd: r.ytd ?? null } : null;
-  if (!all && !mufap) return null;
+  if (!latest && !mufap) return null;
 
-  // MUFAP's figure belongs to its own date: it stands in only for the period our latest price is in.
-  const ref = ours?.asOf ?? mufap?.asOf;
-  const samePeriod = mufap ? {
-    day: mufap.asOf === ref,
-    mtd: mufap.asOf.slice(0, 7) === ref.slice(0, 7),
-    ytd: fiscalYearOf(mufap.asOf) === fiscalYearOf(ref),
-  } : {};
-  // Compare like with like: our figure as at MUFAP's date, from the same start date MUFAP uses.
-  const check = mufap ? navReturns(series, { basis, asOf: mufap.asOf }) : null;
-  const mufapStart = mufap ? {
-    day: addDays(mufap.asOf, -1),
-    mtd: addDays(`${mufap.asOf.slice(0, 7)}-01`, -1),
-    ytd: `${fiscalYearOf(mufap.asOf)}-06-30`,
-  } : {};
-
-  const LABEL = { day: 'Today', mtd: 'Month to date', ytd: 'Year to date' };
-  const lead = (w) => (w ? (basis === 'annualized' ? w.annualized : w.absolute) : null);
-  const rows = ['day', 'mtd', 'ytd'].map((key) => {
-    const w = ours?.[key] ?? null;
-    const mRaw = mufap?.[key] ?? null;
-    const m = mRaw !== null && samePeriod[key] ? mRaw : null;
-    const c = check?.[key] ?? null;
-    const comparable = !fixed && c && !c.distribution && mRaw !== null && lead(c) !== null && c.from === mufapStart[key];
-    const agree = comparable ? Math.abs(lead(c) - mRaw) <= AGREE_PP[basis] + c.roundingPp : null;
-    // A verdict on exactly our window: disagreeing replaces ours; agreeing covers gaps in our prices.
-    const sameWindow = !!w && !!c && c.from === w.from && c.to === w.to;
-    const differs = agree === false && sameWindow;
-    const verified = agree === true && sameWindow;
-    const oursOk = !!w && !w.distribution && !fixed && !differs;
-    let source = null;
-    let note = null;
-    if (oursOk && (!w.sparse || verified || m === null)) {
-      source = 'ours';
-      note = w.sparse && !verified ? 'sparse-ours' : null;
-    } else if (m !== null) {
-      source = 'mufap';
-      note = fixed ? 'fixed' : !w ? (stale ? 'stale' : 'no-start') : w.distribution ? 'distribution' : differs ? 'differs' : 'sparse';
-    } else {
-      note = fixed ? 'fixed' : w?.distribution ? 'distribution-none' : stale ? 'stale' : null;
-    }
+  const lead = (w) => (basis === 'annualized' ? w.annualized : w.absolute);
+  // The current period is the one the latest NAV is in (MUFAP's when the app holds none recent): last month's MTD or
+  // last year's YTD is never shown as this one's.
+  const ref = latest && !stale ? latest : mufap?.asOf;
+  const current = { day: () => true, mtd: (iso) => iso.slice(0, 7) === ref.slice(0, 7), ytd: (iso) => fiscalYearOf(iso) === fiscalYearOf(ref) };
+  const at = (iso) => series.find((o) => o.date === iso) ?? null;
+  const rows = KEYS.map((key) => {
+    const w = stale || fixed ? null : ourWindow(series, key, basis);
+    const ours = w && fresh(w.to) && !w.distribution ? w : null;
+    const m = mufap?.[key] ?? null;
+    const mNow = m !== null && current[key](mufap.asOf) ? m : null;
+    // Official first: MUFAP's figure leads for the current period; ours only for a later day, or when MUFAP has none.
+    const later = ours && mNow !== null && key === 'day' && ours.to > mufap.asOf;
+    const source = mNow !== null && !later ? 'mufap' : ours ? 'ours' : null;
+    // Ours on MUFAP's exact dates, when the app holds both NAVs: a check, and the NAVs to show.
+    const exact = m !== null && !fixed ? windowOf(series, at(periodStart(key, mufap.asOf)), at(mufap.asOf), basis) : null;
+    const agree = exact && !exact.distribution ? Math.abs(lead(exact) - m) <= AGREE_PP[basis] + exact.roundingPp : null;
+    // NAVs beside MUFAP's figure only when they tell the same story (no payout inside, and they agree).
+    const shown = source === 'ours' ? ours : source === 'mufap' && exact && !exact.distribution && agree !== false ? exact : null;
+    const from = source === 'ours' ? ours.from : source === 'mufap' ? periodStart(key, mufap.asOf) : null;
+    const to = source === 'ours' ? ours.to : source === 'mufap' ? mufap.asOf : null;
     return {
-      key, label: LABEL[key], ours: w, mufap: mRaw, agree,
-      value: source === 'ours' ? lead(w) : source === 'mufap' ? m : null,
-      source, note,
+      key, label: LABEL[key],
+      value: source === 'ours' ? lead(ours) : source === 'mufap' ? mNow : null,
+      source, from, to, days: from && to ? days(from, to) : null,
+      nav: shown ? { from: shown.fromNav, to: shown.toNav, absolute: shown.absolute } : null,
+      mufap: m, agree,
+      note: source === 'ours' ? (ours.sparse ? 'sparse' : null)
+        : source === null ? (fixed ? 'fixed' : stale ? 'stale' : w?.distribution ? 'payout' : null) : null,
     };
   });
-  return { basis, latest: all?.asOf ?? null, stale, fixed, ours, mufap, rows };
+  return { basis, latest, stale, fixed, mufap, rows };
 }

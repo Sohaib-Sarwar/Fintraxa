@@ -112,9 +112,12 @@ export const assetRows = assetRowsJs as Loose as (portfolio: unknown[], asset: '
 export const valueSeries = valueSeriesJs as Loose as (rows: unknown[], o: { period: 'day' | 'week' | 'month' | 'year'; start?: string; end?: string; today: string; fillGaps?: boolean }) => ValuePoint[];
 
 /** A fund's own NAV performance (src/lib/mf/fundPerformance.js): latest day, MTD, fiscal YTD, with MUFAP's figures beside. */
-export type PerfWindow = { from: string; to: string; days: number; fromNav: number; toNav: number; absolute: number; annualized: number | null; distribution: boolean; sparse: boolean; roundingPp: number };
-export type PerfNote = 'no-start' | 'distribution' | 'distribution-none' | 'differs' | 'sparse' | 'sparse-ours' | 'fixed' | 'stale';
-export type PerfRow = { key: 'day' | 'mtd' | 'ytd'; label: string; ours: PerfWindow | null; mufap: number | null; value: number | null; source: 'ours' | 'mufap' | null; agree: boolean | null; note: PerfNote | null };
-export type FundPerformance = { basis: 'annualized' | 'absolute'; latest: string | null; stale: boolean; fixed: boolean; ours: { asOf: string } | null; mufap: { asOf: string } | null; rows: PerfRow[] };
+export type PerfNote = 'sparse' | 'payout' | 'fixed' | 'stale';
+export type PerfRow = {
+  key: 'day' | 'mtd' | 'ytd'; label: string; value: number | null; source: 'ours' | 'mufap' | null;
+  from: string | null; to: string | null; days: number | null; nav: { from: number; to: number; absolute: number } | null;
+  mufap: number | null; agree: boolean | null; note: PerfNote | null;
+};
+export type FundPerformance = { basis: 'annualized' | 'absolute'; latest: string | null; stale: boolean; fixed: boolean; mufap: { asOf: string } | null; rows: PerfRow[] };
 export const PERF_NOTES = PERF_NOTES_JS as Record<PerfNote, string>;
 export const fundPerformance = fundPerformanceJs as Loose as (o: { prices: unknown[]; fundId: string; category?: string | null; quote?: unknown; today?: string | null }) => FundPerformance | null;

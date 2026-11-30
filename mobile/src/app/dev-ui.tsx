@@ -3,7 +3,7 @@
  * checking dark/light, font scaling and TalkBack labels. Development builds only — release builds redirect.
  * Open: fintraxa://dev-ui, or /dev-ui on the web dev server. `?light` forces the light palette.
  * `?receipt=stock|dividend|bank|fund|expense` shows a sample receipt screen (with its working Download).
- * `?perf=mm|equity` shows the fund-performance pill and its sheet, from made-up NAVs through the real engine.
+ * `?perf=mm|equity|own` shows the fund-performance pill and its sheet, from made-up NAVs through the real engine.
  */
 import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
@@ -70,9 +70,15 @@ const SAMPLE_RECEIPTS: Record<string, ReceiptProps> = {
 // Fund performance samples (made-up NAVs; MUFAP figures made up to show the comparison).
 const PERF_SAMPLES = {
   mm: {
-    name: 'Sample Islamic Cash Fund', category: 'Shariah Compliant Money Market', amc: 'ubl',
+    name: 'Sample Islamic Cash Management Optimizer Fund – Plan II', category: 'Shariah Compliant Money Market', amc: 'ubl',
     prices: [['2026-06-30', 100], ['2026-10-31', 103.4], ['2026-11-26', 104], ['2026-11-27', 104.0284]],
-    quote: { return_basis: 'annualized', returns_as_of: '2026-11-27', returns: { d1: 9.95, mtd: 8.31, ytd: 9.79 } },
+    quote: { return_basis: 'annualized', returns_as_of: '2026-11-27', returns: { d1: 9.98, mtd: 8.24, ytd: 9.80 } },
+  },
+  // MUFAP unreachable: the app's own figures (Mon → Tue is one day; Fri → Mon would not be).
+  own: {
+    name: 'Sample Cash Fund', category: 'Money Market', amc: 'ubl',
+    prices: [['2026-06-30', 100], ['2026-10-31', 103.4], ['2026-11-26', 104], ['2026-11-27', 104.0284], ['2026-11-30', 104.1124], ['2026-12-01', 104.1394]],
+    quote: null,
   },
   equity: {
     name: 'Sample Stock Fund', category: 'Equity', amc: 'meezan',
@@ -83,7 +89,7 @@ const PERF_SAMPLES = {
 
 function PerfSample({ kind }: { kind: keyof typeof PERF_SAMPLES }) {
   const s = PERF_SAMPLES[kind] ?? PERF_SAMPLES.mm;
-  const perf = fundPerformance({ prices: s.prices.map(([date, price]) => ({ fund_id: 'F', date, price: String(price), source: 'mufap' })), fundId: 'F', category: s.category, quote: s.quote, today: '2026-11-27' });   // the samples' own date: fixed prices never go stale
+  const perf = fundPerformance({ prices: s.prices.map(([date, price]) => ({ fund_id: 'F', date, price: String(price), source: 'mufap' })), fundId: 'F', category: s.category, quote: s.quote, today: kind === 'own' ? '2026-12-01' : '2026-11-27' });   // the samples' own dates: fixed prices never go stale
   const [open, setOpen] = useState(true);
   return (
     <Screen back title="Mutual fund">

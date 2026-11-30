@@ -58,10 +58,12 @@ export function FundDetailsDialog({ open, onClose, position: p }) {
 const pct = (v, dp = Math.abs(v) < 0.1 ? 4 : 2) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(dp)}%`;
 
 /**
- * The fund's own NAV performance (owner, 2026-11-30): latest day, month to date, year to date (since 1 July), computed
- * from the NAVs the app holds (src/lib/mf/fundPerformance.js), annualized for money-market / income funds as MUFAP
- * reports them; hover a figure for its dates, NAVs and MUFAP's published return.
+ * The fund's own NAV performance (owner, 2026-11-30): 1 day, month to date, year to date. MUFAP's published (official)
+ * figure leads; the app's own, by MUFAP's method, fills in when MUFAP has none (src/lib/mf/fundPerformance.js).
+ * Hover — or tap, on a phone — a figure for its period, NAVs and source.
  */
+const SHORT = { day: '1D', mtd: 'MTD', ytd: 'YTD' };
+const shortDay = (iso) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '');
 function FundPerformance({ perf }) {
   const t = useFx();
   const ann = perf.basis === 'annualized';
@@ -71,26 +73,28 @@ function FundPerformance({ perf }) {
       <Typography sx={{ fontSize: '0.72rem', color: t.muted, fontWeight: 650, mb: 0.75 }}>
         Fund performance · {ann ? 'annualized' : 'absolute'}
       </Typography>
-      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1.25 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: { xs: 0.75, sm: 1.25 } }}>
         {perf.rows.map((r) => {
-          const w = r.ours;
           const tip = (
             <Box sx={{ fontSize: '0.75rem', display: 'grid', gap: 0.25 }}>
-              {w && <span>{fmtDate(w.from)} → {fmtDate(w.to)} · {w.days} day{w.days === 1 ? '' : 's'}</span>}
-              {w && <span>NAV {w.fromNav.toFixed(4)} → {w.toNav.toFixed(4)}{ann ? ` · ${pct(w.absolute)} over the period` : ''}</span>}
-              {r.mufap !== null && <span>MUFAP{perf.mufap?.asOf ? ` (${fmtDate(perf.mufap.asOf)})` : ''}: {pct(r.mufap, 2)}{ann ? ' p.a.' : ''}</span>}
-              {r.agree !== null && <b>{r.agree ? 'Matches' : 'Differs from'} MUFAP for {perf.mufap?.asOf ? fmtDate(perf.mufap.asOf) : 'its date'}</b>}
-              {r.note && <span>{PERF_NOTES[r.note]}{r.note === 'stale' && perf.latest ? ` (${fmtDate(perf.latest)})` : ''}</span>}
+              <b>{r.label}</b>
+              {r.from && <span>{fmtDate(r.from)} → {fmtDate(r.to)} · {r.days}d</span>}
+              {r.nav && <span>NAV {r.nav.from.toFixed(4)} → {r.nav.to.toFixed(4)}{ann ? ` · actual ${pct(r.nav.absolute)}` : ''}</span>}
+              {r.value !== null && <span>{r.source === 'mufap' ? `MUFAP${r.agree ? ' · checked against NAVs' : ''}` : 'Computed from NAVs'}</span>}
+              {r.note && <span>{PERF_NOTES[r.note]}</span>}
             </Box>
           );
           return (
-            <Tooltip key={r.key} title={tip} arrow>
-              <Box tabIndex={0} sx={{ bgcolor: t.surface2, borderRadius: '14px', px: 1.5, py: 1.1, cursor: 'help' }}>
-                <Typography sx={{ fontSize: '0.66rem', color: t.muted, fontWeight: 600 }}>{r.label}</Typography>
-                <Typography data-numeric noWrap sx={{ fontFamily: FONT_NUM, fontSize: '0.98rem', fontWeight: 650, letterSpacing: '-0.03em', color: tone(r.value) }}>
-                  {r.value === null ? '—' : `${pct(r.value, 2)}${ann ? ' p.a.' : ''}`}
+            <Tooltip key={r.key} title={tip} arrow enterTouchDelay={0} leaveTouchDelay={5000}>
+              <Box tabIndex={0} sx={{ bgcolor: t.surface2, borderRadius: '14px', px: { xs: 1, sm: 1.5 }, py: 1.1, cursor: 'help', minWidth: 0 }}>
+                <Typography sx={{ fontSize: '0.66rem', color: t.muted, fontWeight: 600 }}>{SHORT[r.key]}</Typography>
+                <Typography data-numeric noWrap sx={{ fontFamily: FONT_NUM, fontSize: { xs: '0.9rem', sm: '0.98rem' }, fontWeight: 650, letterSpacing: '-0.03em', color: tone(r.value) }}>
+                  {r.value === null ? '—' : pct(r.value, 2)}
+                  {r.value !== null && ann && <Box component="span" sx={{ fontSize: '0.68rem', fontWeight: 500, color: t.muted, letterSpacing: 0 }}> p.a.</Box>}
                 </Typography>
-                <Typography sx={{ fontSize: '0.62rem', color: t.muted }}>{r.source === 'mufap' ? 'MUFAP' : w ? `to ${fmtDate(w.to)}` : 'not enough prices'}</Typography>
+                <Typography noWrap sx={{ fontSize: '0.62rem', color: t.muted }}>
+                  {r.value === null ? (r.note ? PERF_NOTES[r.note] : 'No figure yet') : `${r.source === 'mufap' ? 'MUFAP' : 'NAV'} · ${shortDay(r.to)}`}
+                </Typography>
               </Box>
             </Tooltip>
           );
