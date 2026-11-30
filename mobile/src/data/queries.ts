@@ -3,12 +3,13 @@
  * columns are the same, numerics read as text where the web does so no amount passes through a float
  * before the decimal engines. RLS decides what is visible; reads still pass `.eq('user_id', …)`.
  */
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { DEFAULT_CATEGORIES } from '@core/defaultCategories.js';
 import { useAuth } from '@/lib/auth';
 import { addDays, todayIso } from '@/lib/dates';
 import { env } from '@/lib/env';
+import { queryClient } from '@/lib/queryClient';
 import { supabase } from '@/lib/supabase';
 import type { Board, BoardStock, Category, FundsFeed, Ledger, Txn, Trade, Dividend, Snapshot, Profile, Prefs, Release, IndexRow, FeedHealthRow, SavingsAccount } from './types';
 
@@ -186,25 +187,86 @@ export function useDividends() {
 const NUM = (cols: string[]) => cols.map((c) => `${c}::float8`).join(', ');
 const SNAP_COLS = `snap_date, ${NUM(['funds_value', 'funds_cost', 'funds_unrealized', 'funds_realized_day', 'stocks_value', 'stocks_cost', 'stocks_unrealized', 'stocks_realized_day', 'savings', 'net_worth'])}`;
 let catchUpAsked = false;
+let runInFlight: Promise<boolean> | null = null;
+let runEndedAt = 0;
+/** What the last finished run was asked to clear (the pending from_date) and when it finished. */
+let settled: { pending: string; at: number } | null = null;
+/** At most one recompute request a minute from this phone, counted from the end of the last run. */
+export const SNAPSHOT_RUN_GAP_MS = 60_000;
+/**
+ * A run finished but the same pending date is still there (a change landed during the run, the run failed for this
+ * user server-side, or the user has nothing left to snapshot): wait this long before asking again for that date.
+ * The visible current-month bar does not depend on it (withLiveMonth).
+ */
+export const SNAPSHOT_SAME_PENDING_MS = 10 * 60_000;
 
-/** Daily portfolio rows; if today's is missing the server is asked once per launch to catch up. */
+/** Test hook: forget the session's run state. */
+export function resetSnapshotRunState() {
+  runInFlight = null; runEndedAt = 0; settled = null; catchUpAsked = false;
+}
+
+/**
+ * Ask the server to bring this user's snapshots up to date (Edge Function portfolio-snapshot, mode user), then
+ * re-read them. One at a time; at most once a minute unless `force` (a price refresh just saved new prices).
+ * `pending` = the dirty date this run is meant to clear (from snapshot_pending), remembered so a marker the run
+ * could not clear is not chased in a loop. Resolves true when a run finished.
+ */
+export function requestSnapshotRun({ force = false, pending = null as string | null } = {}): Promise<boolean> {
+  // A forced request (new prices just saved) must not reuse a run that read the old ones: queue one after it.
+  if (runInFlight) return force ? runInFlight.then(() => requestSnapshotRun({ force: true })) : runInFlight;
+  const now = Date.now();
+  if (!force && now - runEndedAt < SNAPSHOT_RUN_GAP_MS) return Promise.resolve(false);
+  if (!force && pending && settled?.pending === pending && now - settled.at < SNAPSHOT_SAME_PENDING_MS) return Promise.resolve(false);
+  runInFlight = supabase.functions.invoke('portfolio-snapshot', { body: { mode: 'user' } })
+    .then(({ error }) => {
+      if (error) return false;
+      if (pending) settled = { pending, at: Date.now() };
+      void queryClient.invalidateQueries({ queryKey: ['snapshots'] });
+      return true;
+    })
+    .catch(() => false)
+    .finally(() => { runInFlight = null; runEndedAt = Date.now(); });
+  return runInFlight;
+}
+
+/** The date the signed-in user's snapshots must be recomputed from (a change marked them), or null when current. */
+async function snapshotPending(): Promise<string | null> {
+  try {
+    const { data, error } = await supabase.rpc('snapshot_pending');
+    return error ? null : ((data as string | null) ?? null);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Daily portfolio rows. They are written nightly and after changes; between a change (a statement import, a trade,
+ * a new NAV — triggers mark the user "dirty") and the next run they lag the live figures. Each read therefore also
+ * asks whether a recompute is pending and, if so, requests one (owner, 2026-11-30: the fund bars stayed at the
+ * morning's value after an import). If today's row is missing the server is asked once per launch, as before.
+ */
 export function useSnapshots() {
   const uid = useUid();
-  const qc = useQueryClient();
   const q = useQuery({
     queryKey: ['snapshots', 'portfolio', uid],
     enabled: !!uid,
     staleTime: 10 * 60_000,
-    queryFn: () => fetchAll<Snapshot>(() => supabase.from('portfolio_snapshots').select(SNAP_COLS).eq('user_id', uid!).order('snap_date')),
+    queryFn: async () => {
+      const [rows, pending] = await Promise.all([
+        fetchAll<Snapshot>(() => supabase.from('portfolio_snapshots').select(SNAP_COLS).eq('user_id', uid!).order('snap_date')),
+        snapshotPending(),
+      ]);
+      if (pending) void requestSnapshotRun({ pending });
+      return rows;
+    },
   });
   const last = q.data?.at(-1)?.snap_date;
   useEffect(() => {
     if (!uid || !q.isSuccess || catchUpAsked || (last && last >= todayIso())) return;
     catchUpAsked = true;
-    supabase.functions.invoke('portfolio-snapshot', { body: { mode: 'user' } })
-      .then(({ error }) => { if (!error) qc.invalidateQueries({ queryKey: ['snapshots'] }); })
-      .catch(() => {});
-  }, [uid, q.isSuccess, last, qc]);
+    // Joins a run the read above may have started; nothing new to price, so no forced second run.
+    void requestSnapshotRun();
+  }, [uid, q.isSuccess, last]);
   return q;
 }
 

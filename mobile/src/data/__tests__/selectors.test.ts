@@ -1,4 +1,4 @@
-import { byDay, dayNet, dividendsByMonth, monthEndBarsFor, fundDayChanges, holdingsPoints, monthEndBars, monthFigures, needsYou, sinceLastLooked, todayFigures, type Price } from '../selectors';
+import { byDay, dayNet, dividendsByMonth, withLiveMonth, monthEndBarsFor, fundDayChanges, holdingsPoints, monthEndBars, monthFigures, needsYou, sinceLastLooked, todayFigures, type Price } from '../selectors';
 import type { FundPosition, FundsAnalysis, StocksAnalysis, Txn } from '../types';
 
 const pos = (o: Partial<FundPosition>): FundPosition => ({
@@ -147,6 +147,55 @@ describe('monthEndBars (Home monthly overview, web Home monthly logic)', () => {
     const bars = monthEndBars(snaps, { month: '2026-11', funds: 125, stocks: 61.5 }, 4);
     expect(bars.map((b) => [b.key, b.label, b.value])).toEqual([['2026-08', 'Aug', 2], ['2026-09', 'Sep', 160.3], ['2026-10', 'Oct', 180], ['2026-11', 'Nov', 186.5]]);
     expect(monthEndBars(snaps, { month: '2026-11', funds: 1, stocks: 1 }, 6).length).toBe(4); // Jun, Jul untracked
+  });
+});
+
+describe('withLiveMonth (Invest bars: current month = the live card figures)', () => {
+  const pt = (month: string, value: number, invested: number, realized = 0, live = false) => ({
+    month, label: month.slice(5), tick: month.slice(5), title: month, live, date: `${month}-28`, value, invested, unrealized: value - invested, realized,
+  });
+  const today = '2026-11-30';
+
+  test('replaces a stale current-month snapshot with the live value and invested; keeps the month realized', () => {
+    const pts = [pt('2026-10', 300000, 299000), pt('2026-11', 326494.78, 326171.14, 12.5, true)];
+    const out = withLiveMonth(pts, { today, end: '2027-06-30', value: 331210.4, invested: 330820.15 });
+    expect(out[0]).toBe(pts[0]);
+    expect(out[1]).toMatchObject({ month: '2026-11', live: true, date: today, value: 331210.4, invested: 330820.15, unrealized: 390.25, realized: 12.5 });
+    expect(pts[1].value).toBe(326494.78); // input untouched
+  });
+
+  test('unrealized uses exact decimals', () => {
+    const out = withLiveMonth([pt('2026-11', 1, 1, 0, true)], { today, value: 0.3, invested: 0.1 });
+    expect(out[0].unrealized).toBe(0.2);
+  });
+
+  test('adds the current month when no snapshot exists for it yet', () => {
+    const out = withLiveMonth([pt('2026-10', 100, 90)], { today: '2026-11-01', value: 120, invested: 95 });
+    expect(out.map((p) => [p.month, p.label, p.title, p.live, p.value, p.invested, p.unrealized, p.realized])).toEqual([
+      ['2026-10', '10', '2026-10', false, 100, 90, 10, 0],
+      ['2026-11', 'Nov', 'November 2026 so far', true, 120, 95, 25, 0],
+    ]);
+  });
+
+  test('an added 13th month gives every tick its year (valueSeries rule for more than 12 months)', () => {
+    const MON = ['Nov', 'Dec', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct'];
+    const months = ['2025-11', '2025-12', '2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10'];
+    const twelve = months.map((m, i) => ({ ...pt(m, 1, 1), label: MON[i], tick: MON[i] }));
+    const out = withLiveMonth(twelve, { today, value: 1, invested: 1 });
+    expect(out.map((p) => p.tick)).toEqual([...months.map((m, i) => `${MON[i]} ${m.slice(2, 4)}`), 'Nov 26']);
+    expect(withLiveMonth(twelve.slice(1), { today, value: 1, invested: 1 }).at(-1)?.tick).toBe('Nov'); // 12 bars: no year
+  });
+
+  test('nothing held and no snapshot for the month: no bar is invented', () => {
+    const pts = [pt('2026-10', 100, 90)];
+    expect(withLiveMonth(pts, { today, value: 0, invested: 0 })).toBe(pts);
+    expect(withLiveMonth([], { today, value: 0, invested: 0 })).toEqual([]);
+  });
+
+  test('a period that does not contain today is left as stored', () => {
+    const pts = [pt('2026-06', 100, 90)];
+    expect(withLiveMonth(pts, { today, end: '2026-06-30', value: 500, invested: 400 })).toBe(pts);
+    expect(withLiveMonth([], { today, start: '2026-12-01', end: '2027-01-31', value: 500, invested: 400 })).toEqual([]);
   });
 });
 
