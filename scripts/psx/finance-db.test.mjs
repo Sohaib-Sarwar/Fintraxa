@@ -11,7 +11,8 @@ let db;
 const U = randomUUID();
 const V = randomUUID();
 const one = async (sql, p) => (await db.query(sql, p)).rows[0];
-const thisMonth = new Date().toISOString().slice(0, 7);
+// The open month in Pakistan time (UTC+5), as the database decides it — not UTC, which lags 5 hours at a month's start.
+const thisMonth = new Date(Date.now() + 5 * 3_600_000).toISOString().slice(0, 7);
 
 before(async () => {
   db = await createDb({ seed: (d) => d.query(`insert into auth.users (id, email) values ($1, 'u@test'), ($2, 'v@test')`, [U, V]) });

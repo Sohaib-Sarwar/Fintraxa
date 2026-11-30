@@ -48,7 +48,7 @@ export async function loadUserData(db, userId) {
   const checkpoints = (cp.data ?? []).map((c) => ({ ...c, units: String(c.units) }));
   // Public captured NAVs (user_id null) and this user's own statement NAVs; never another user's.
   const navs = fundIds.length
-    ? await all(() => db.from('mf_nav_history').select('fund_id, nav_date, price::text, price_kind, source')
+    ? await all(() => db.from('mf_nav_history').select('fund_id, nav_date, price::text, price_kind, source, imported_at')
       .in('fund_id', fundIds).or(`user_id.is.null,user_id.eq.${userId}`).order('nav_date'))
     : [];
   const symbols = [...new Set(trades.map((t) => String(t.symbol ?? '').trim().toUpperCase()).filter(Boolean))];
@@ -60,7 +60,8 @@ export async function loadUserData(db, userId) {
   return {
     mf: {
       entries, components, checkpoints,
-      prices: navs.map((n) => ({ fund_id: n.fund_id, price: n.price, date: n.nav_date, source: n.source, kind: n.price_kind })),
+      // imported_at: a past day closes on a forward-dated NAV fetched by its end (priceBook), as the screens do.
+      prices: navs.map((n) => ({ fund_id: n.fund_id, price: n.price, date: n.nav_date, source: n.source, kind: n.price_kind, fetched_at: n.imported_at ?? null })),
       funds: Object.fromEntries(funds.map((f) => [f.id, f])),
       amcs: Object.fromEntries(amcs.map((a) => [a.id, a])),
     },

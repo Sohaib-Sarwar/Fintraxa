@@ -25,7 +25,7 @@ import { liveEntries, replayHolding, priceBook, withCheckpoints, heldUnits } fro
 import { normSymbol, replayStock, stockPriceAt, stockByTime } from './portfolio.js';
 import { cashFlows, savingsAt } from './combine.js';
 
-export const SNAPSHOT_VERSION = 'snap-1.6.0'; // 1.6: MF statement balance checkpoints; 1.5: MF FIFO cost redeemed to the paisa (profit 2.1); 1.4: PSX realized dated by settlement; 1.3: daily return; 1.2: monthly savings
+export const SNAPSHOT_VERSION = 'snap-1.7.0'; // 1.7: a past day closes on a NAV published by its end; 1.6: MF statement balance checkpoints; 1.5: MF FIFO cost redeemed to the paisa (profit 2.1); 1.4: PSX realized dated by settlement; 1.3: daily return; 1.2: monthly savings
 const DAY = 86_400_000;
 const ZERO = new Decimal(0);
 

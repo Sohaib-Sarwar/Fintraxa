@@ -82,6 +82,14 @@ that and valued the holding at its 10 Apr statement NAV (345.2503), overstating
 value and unrealized gain by ~8%. So when the range ends today, the newest
 observation is used whatever its date.
 
+**A past day closes on the NAV published by its end** (2026-12-01). A
+money-market fund's NAV dated 1 Dec is announced on the evening of 30 Nov and
+holds the income up to 30 Nov, so 30 Nov closes on it — the value "now" showed
+that evening, and what a month-end bar must show. Rule for a past date D: the
+latest NAV dated on or before D, or a NAV dated up to 7 days after D that was
+fetched (`mf_nav_history.imported_at`) before midnight PKT at the end of D.
+Statement and trade NAVs have no fetch time and count from their own date only.
+
 ### Realized gain (inside the range)
 ```
 gross = Σ gain of sales dated in the range + distributions in the range

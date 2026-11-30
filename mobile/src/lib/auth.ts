@@ -150,26 +150,22 @@ export async function signOutEverywhere() {
 }
 
 /**
- * End the session for a reason the user didn't choose (idle, 12-hour limit): the notice is set FIRST, so the sign-in
- * screen that mounts when the session clears already has it.
+ * End the session for a reason the user didn't choose (the 12-hour limit). Silent (owner, 2026-12-01: no "Signed out
+ * for your security" notification on the phone): the sign-in screen simply opens.
  */
-export async function endSession(reason: 'idle' | 'away' | 'expired', minutes?: number) {
+export async function endSession() {
   if (!useAuth.getState().session) return;
-  useAuth.setState({ notice: signOutNotice(reason, { minutes }) });
   await signOut();
 }
 
 /**
  * Auto-lock (owner, 2026-11-15): with fingerprint unlock on, lock (fingerprint to come back); with it off there is
  * nothing to unlock with, so sign out (the sign-in landing; the APK's fingerprint sign-in still makes that quick).
- * Idle and away say why, with the real time (it used to say "a minute" whatever the setting); closing doesn't.
+ * Idle, away and closing alike, with no notice (owner, 2026-12-01).
  */
-export async function autoLock(reason: 'idle' | 'away' | 'closed') {
+export async function autoLock() {
   if (!useAuth.getState().session || useAuth.getState().locked) return;
   if (useApp.getState().biometricEnabled) { lockNow(); return; }
-  const minutes = useApp.getState().autoLockMinutes;
-  if (reason === 'idle') { await endSession('idle', Math.max(1, minutes)); return; }
-  if (reason === 'away') { await endSession('away', minutes); return; }
   await signOut();
 }
 

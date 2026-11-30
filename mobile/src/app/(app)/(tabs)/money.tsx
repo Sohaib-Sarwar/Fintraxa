@@ -32,9 +32,20 @@ const BOTTOM_SPACE = 80 + 14;
 /**
  * Spending change inside the card, right of the total — set formally (owner): a slim arrow icon, the percentage
  * in the card's ink, "vs Oct" under it. Only the arrow carries a quiet tint (down = green, up = red).
+ * Nothing spent in the comparison window (e.g. 1 Dec vs 1 Nov): no percentage from zero, so "None · by 1 Nov"
+ * (the web's "none by this day last month") instead of an empty corner (owner, 2026-12-01).
  */
-function ChangePill({ vs, prev, sameDays }: { vs: number; prev: string; sameDays: boolean }) {
+function ChangePill({ vs, prev, sameDays, day }: { vs: number | null; prev: string; sameDays: boolean; day: number | null }) {
   const c = useCardInk();
+  if (vs === null) {
+    const when = sameDays && day ? `by ${day} ${prev}` : `in ${prev}`;
+    return (
+      <View style={styles.change} accessible accessibilityLabel={`No spending ${when}, so no percentage change`}>
+        <Text style={[styles.changeText, { color: c.ink }, !c.shadow && { textShadowRadius: 0 }]}>None</Text>
+        <Text style={[styles.changeSub, { color: c.ink2 }]}>{when}</Text>
+      </View>
+    );
+  }
   const flat = Math.abs(vs) < 0.05;
   const Arrow = vs < 0 ? ArrowDownRight : ArrowUpRight;
   return (
@@ -93,17 +104,20 @@ export default function WalletTab() {
   }, [all, months, period.months, today, passiveEvents]);
   const sum = useCallback((m: string) => sums.get(m) ?? summarize(all, monthRange(m), today), [sums, all, today]);
 
-  // Spending vs the previous month: same days for the current month, whole months otherwise.
-  const vsFor = useCallback((m: string) => {
+  // Spending vs the previous month: same days for the current month, whole months otherwise. `vs` null = nothing was
+  // spent in that window (no percentage from zero); the whole result null = nothing to compare at all.
+  const vsFor = useCallback((m: string): { vs: number | null; day: number | null } | null => {
     const pm = addMonths(m, -1);
     const cur = sum(m).expenses;
     let before: number;
+    let day: number | null = null;
     if (m === thisMonth) {
       const r = monthRange(pm);
-      const day = Math.min(Number(today.slice(8, 10)), Number(r.end.slice(8, 10)));
+      day = Math.min(Number(today.slice(8, 10)), Number(r.end.slice(8, 10)));
       before = summarize(all, { start: r.start, end: `${pm}-${String(day).padStart(2, '0')}` }, today).expenses;
     } else before = sum(pm).expenses;
-    return before > 0 ? Number(new Decimal(cur).minus(before).dividedBy(before).times(100).toFixed(1)) : null;
+    if (before > 0) return { vs: Number(new Decimal(cur).minus(before).dividedBy(before).times(100).toFixed(1)), day };
+    return before === 0 && cur > 0 ? { vs: null, day } : null;
   }, [sum, thisMonth, today, all]);
 
   const openTxns = useCallback((type: 'debit' | 'credit', m: string) => {
@@ -119,7 +133,7 @@ export default function WalletTab() {
       label: `Spent in ${name}${m.slice(0, 4) !== thisMonth.slice(0, 4) ? ` ${m.slice(0, 4)}` : ''}`,
       spent: s.expenses,
       onPress: () => openTxns('debit', m),
-      aside: vs === null ? null : <ChangePill vs={vs} prev={MONTH_LONG[Number(addMonths(m, -1).slice(5, 7)) - 1].slice(0, 3)} sameDays={m === thisMonth} />,
+      aside: vs === null ? null : <ChangePill vs={vs.vs} day={vs.day} prev={MONTH_LONG[Number(addMonths(m, -1).slice(5, 7)) - 1].slice(0, 3)} sameDays={m === thisMonth} />,
       holders: [
         { label: 'Earned', value: s.active, onPress: () => openTxns('credit', m) },
         { label: 'Saved', value: s.saved },
