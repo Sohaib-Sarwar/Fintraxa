@@ -3,6 +3,7 @@
  * checking dark/light, font scaling and TalkBack labels. Development builds only — release builds redirect.
  * Open: fintraxa://dev-ui, or /dev-ui on the web dev server. `?light` forces the light palette.
  * `?receipt=stock|dividend|bank|fund|expense` shows a sample receipt screen (with its working Download).
+ * `?perf=mm|equity` shows the fund-performance pill and its sheet, from made-up NAVs through the real engine.
  */
 import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
@@ -18,6 +19,9 @@ import { Keypad } from '@/ui/Keypad';
 import { ListRow } from '@/ui/ListRow';
 import { AmcLogo, BankLogo, CategoryIcon, StockLogo } from '@/ui/Logos';
 import { ReceiptScreen, type ReceiptProps } from '@/ui/Receipt';
+import { fundPerformance } from '@/data/engines';
+import { FundPerformancePill, FundPerformanceSheet } from '@/features/invest/FundPerformance';
+import { BlackGlass } from '@/ui/BlackGlass';
 import { Button, Card, Chip, Divider, Gap, Pill, SectionHeader } from '@/ui/primitives';
 import { Screen } from '@/ui/Screen';
 import { Segmented } from '@/ui/Segmented';
@@ -63,14 +67,50 @@ const SAMPLE_RECEIPTS: Record<string, ReceiptProps> = {
   },
 };
 
+// Fund performance samples (made-up NAVs; MUFAP figures made up to show the comparison).
+const PERF_SAMPLES = {
+  mm: {
+    name: 'Sample Islamic Cash Fund', category: 'Shariah Compliant Money Market', amc: 'ubl',
+    prices: [['2026-06-30', 100], ['2026-10-31', 103.4], ['2026-11-26', 104], ['2026-11-27', 104.0284]],
+    quote: { return_basis: 'annualized', returns_as_of: '2026-11-27', returns: { d1: 9.95, mtd: 8.31, ytd: 9.79 } },
+  },
+  equity: {
+    name: 'Sample Stock Fund', category: 'Equity', amc: 'meezan',
+    prices: [['2026-06-30', 250], ['2026-10-31', 240.5], ['2026-11-26', 256.2], ['2026-11-27', 255.27]],
+    quote: { return_basis: 'absolute', returns_as_of: '2026-11-26', returns: { d1: -0.02, mtd: 6.53, ytd: 2.48 } },
+  },
+} as const;
+
+function PerfSample({ kind }: { kind: keyof typeof PERF_SAMPLES }) {
+  const s = PERF_SAMPLES[kind] ?? PERF_SAMPLES.mm;
+  const perf = fundPerformance({ prices: s.prices.map(([date, price]) => ({ fund_id: 'F', date, price: String(price), source: 'mufap' })), fundId: 'F', category: s.category, quote: s.quote, today: '2026-11-27' });   // the samples' own date: fixed prices never go stale
+  const [open, setOpen] = useState(true);
+  return (
+    <Screen back title="Mutual fund">
+      <BlackGlass style={{ paddingVertical: space.lg }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
+          <AmcLogo code={s.amc} name={s.name} size={48} />
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text variant="bodyStrong">{s.name}</Text>
+            <Text variant="caption" tone="muted">Sample AMC</Text>
+            {perf ? <FundPerformancePill perf={perf} onPress={() => setOpen(true)} /> : null}
+          </View>
+        </View>
+      </BlackGlass>
+      <FundPerformanceSheet perf={perf} open={open} onClose={() => setOpen(false)} name={s.name} category={s.category} logo={<AmcLogo code={s.amc} name={s.name} size={40} />} />
+    </Screen>
+  );
+}
+
 export default function DevUi() {
   const p = useTheme();
-  const { light, receipt } = useLocalSearchParams<{ light?: string; receipt?: string }>();
+  const { light, receipt, perf } = useLocalSearchParams<{ light?: string; receipt?: string; perf?: string }>();
   const [seg, setSeg] = useState<'overview' | 'funds' | 'stocks'>('overview');
   const [amount, setAmount] = useState('1250');
   const [scrub, setScrub] = useState<Point | null>(null);
   useEffect(() => { if (light !== undefined) useApp.getState().set({ themePref: 'light' }); }, [light]);
   if (!__DEV__) return <Redirect href="/" />;
+  if (perf) return <PerfSample kind={perf as keyof typeof PERF_SAMPLES} />;
   if (receipt) return <ReceiptScreen classic={['stock', 'dividend', 'fund'].includes(receipt)} receipt={SAMPLE_RECEIPTS[receipt] ?? SAMPLE_RECEIPTS.stock} file={`sample-${receipt}.png`} />;
   const last = SAMPLE[SAMPLE.length - 1];
 

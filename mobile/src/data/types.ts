@@ -48,6 +48,8 @@ export type BoardStock = {
 export type Board = { asOf: string | null; fetchedAt?: string | null; data: BoardStock[] };
 export type FundQuote = {
   slug: string; fund_name: string; category: string | null; amc: string | null; nav: number | null; repurchase_price: number | null; validity_date: string | null;
+  /** MUFAP's published returns (percent; annualized or absolute per return_basis) — the cross-check for fund performance. */
+  return_basis?: 'annualized' | 'absolute' | null; returns_as_of?: string | null; returns?: { d1: number | null; mtd: number | null; ytd: number | null } | null;
 };
 export type FundsFeed = { asOf: string | null; fetchedAt?: string | null; data: FundQuote[] };
 export type IndexRow = { index_name: string; current: number; change: number; change_pct: number };

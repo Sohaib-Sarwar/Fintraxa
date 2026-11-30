@@ -78,6 +78,7 @@ export { default as ShoppingBag } from 'lucide-react-native/icons/shopping-bag';
 export { default as Sparkles } from 'lucide-react-native/icons/sparkles';
 export { default as Timer } from 'lucide-react-native/icons/timer';
 export { default as Trash2 } from 'lucide-react-native/icons/trash';
+export { default as TrendingDown } from 'lucide-react-native/icons/trending-down';
 export { default as TrendingUp } from 'lucide-react-native/icons/trending-up';
 export { default as Upload } from 'lucide-react-native/icons/upload';
 export { default as User } from 'lucide-react-native/icons/user';

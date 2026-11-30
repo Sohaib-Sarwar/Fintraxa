@@ -10,6 +10,7 @@ import { bankName as bankNameJs, PSX_BANKS as PSX_BANKS_JS } from '@core/finance
 import { duplicateStatus as duplicateStatusJs, oversoldRefs as oversoldRefsJs, toTradeRows as toTradeRowsJs } from '@core/psx/confirmations.js';
 import { describeFills as describeFillsJs, dividendDuplicates as dividendDuplicatesJs, dividendKey as dividendKeyJs, dividendMatches as dividendMatchesJs, summarizeDividends as summarizeDividendsJs } from '@core/psx/dividends.js';
 import { analyzeFunds as analyzeFundsJs } from '@core/mf/profit.js';
+import { fundPerformance as fundPerformanceJs, PERF_NOTES as PERF_NOTES_JS } from '@core/mf/fundPerformance.js';
 import { fetchedShort as fetchedShortJs, fundStamp as fundStampJs, stockStamp as stockStampJs } from '@core/market/priceStamp.js';
 import { refreshSummary as refreshSummaryJs, updatedLine as updatedLineJs, updatedSub as updatedSubJs } from '@core/market/refreshSummary.js';
 import { analyzeStocks as analyzeStocksJs, normSymbol as normSymbolJs } from '@core/psx/portfolio.js';
@@ -109,3 +110,11 @@ export type ValuePoint = { month: string; label: string; title: string; live: bo
 export const assetRows = assetRowsJs as Loose as (portfolio: unknown[], asset: 'funds' | 'stocks', analysis?: unknown) => unknown[];
 /** The web's Value vs invested series: value / invested / unrealized at each period's close, realized summed in it. */
 export const valueSeries = valueSeriesJs as Loose as (rows: unknown[], o: { period: 'day' | 'week' | 'month' | 'year'; start?: string; end?: string; today: string; fillGaps?: boolean }) => ValuePoint[];
+
+/** A fund's own NAV performance (src/lib/mf/fundPerformance.js): latest day, MTD, fiscal YTD, with MUFAP's figures beside. */
+export type PerfWindow = { from: string; to: string; days: number; fromNav: number; toNav: number; absolute: number; annualized: number | null; distribution: boolean; sparse: boolean; roundingPp: number };
+export type PerfNote = 'no-start' | 'distribution' | 'distribution-none' | 'differs' | 'sparse' | 'sparse-ours' | 'fixed' | 'stale';
+export type PerfRow = { key: 'day' | 'mtd' | 'ytd'; label: string; ours: PerfWindow | null; mufap: number | null; value: number | null; source: 'ours' | 'mufap' | null; agree: boolean | null; note: PerfNote | null };
+export type FundPerformance = { basis: 'annualized' | 'absolute'; latest: string | null; stale: boolean; fixed: boolean; ours: { asOf: string } | null; mufap: { asOf: string } | null; rows: PerfRow[] };
+export const PERF_NOTES = PERF_NOTES_JS as Record<PerfNote, string>;
+export const fundPerformance = fundPerformanceJs as Loose as (o: { prices: unknown[]; fundId: string; category?: string | null; quote?: unknown; today?: string | null }) => FundPerformance | null;
