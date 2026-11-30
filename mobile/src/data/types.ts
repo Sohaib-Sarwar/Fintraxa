@@ -38,6 +38,8 @@ export type Ledger = {
   amcs: { id: string; code: string; name: string }[];
   accounts: { id: string; amc_id: string; account_ref_masked: string | null; label: string | null }[];
   navs: { id: string; fund_id: string; nav_date: string; price: string; price_kind: string; source: string; imported_at?: string | null }[];
+  /** Statement-printed unit balances (4 dp) per holding and date (RPC mf_unit_checkpoints). */
+  checkpoints?: { account_id: string; fund_id: string; unit_class: string | null; as_of: string; units: string; import_id?: string }[];
 };
 
 export type BoardStock = {

@@ -90,7 +90,7 @@ export default function MFDashboard() {
         <HoldingsPanel held={held} previous={previous} onOpen={setFund} emptyText={`Nothing held at the end of ${label}`} />
       </Box>
 
-      <FundDetailsDialog open={!!fund} onClose={() => setFund(null)} position={fund} rangeLabel={label} />
+      <FundDetailsDialog open={!!fund} onClose={() => setFund(null)} position={fund} />
     </FitPage>
   );
 }

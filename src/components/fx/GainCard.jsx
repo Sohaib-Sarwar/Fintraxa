@@ -23,7 +23,11 @@ const COPY = {
  *   unrealized: gross is large; after the estimated CGT in a tile
  * kind picks the default copy; grossLabel / netLabel / taxLabel / hint / headline override it.
  */
-export default function GainCard({ kind, net, gross, tax, title, compact, grossLabel, netLabel, taxLabel, hint, headline }) {
+/**
+ * cgt (optional, realized): { paid, refunded } — hovering the tax tile shows what the statements deducted and gave
+ * back (owner, 2026-11-30: "mention the CGT refund if any via hover on CGT").
+ */
+export default function GainCard({ kind, net, gross, tax, cgt, title, compact, grossLabel, netLabel, taxLabel, hint, headline }) {
   const t = useFx();
   const c = {
     ...COPY[kind], ...(taxLabel ? { taxLabel } : {}), ...(netLabel ? { netLabel } : {}),
@@ -43,18 +47,32 @@ export default function GainCard({ kind, net, gross, tax, title, compact, grossL
       </Typography>
       <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1, mt: compact ? 1.25 : 2.25 }}>
         <Tile label={small.label} amount={small.value} format={signed} />
-        <Tile label={c.taxLabel} amount={tax ?? 0} format={(n) => formatCurrency(n, 2)} />
+        <Tile label={c.taxLabel} amount={tax ?? 0} format={(n) => formatCurrency(n, 2)} tip={cgtTip(cgt, tax)} />
       </Box>
     </Box>
   );
 }
 
-function Tile({ label, amount, format }) {
-  const t = useFx();
+/** Deducted / refunded / net, when the period had a refund or reversal. */
+function cgtTip(cgt, tax) {
+  if (!cgt || !Number(cgt.refunded)) return null;
   return (
-    <Box sx={{ bgcolor: t.surface2, border: `1px solid ${t.hairline}`, borderRadius: '14px', px: 1.5, py: 1 }}>
-      <Typography sx={{ fontSize: '0.66rem', color: t.muted, fontWeight: 600, whiteSpace: 'nowrap' }}>{label}</Typography>
-      <Typography data-numeric component="div" sx={{ fontFamily: FONT_NUM, fontSize: '0.98rem', fontWeight: 650, letterSpacing: '-0.03em', color: t.ink, minWidth: 0 }}>{amount === null || amount === undefined ? '—' : <FitMoney value={amount} format={format} />}</Typography>
+    <Box sx={{ display: 'grid', gridTemplateColumns: 'auto auto', columnGap: 1.5, rowGap: 0.25, fontSize: '0.75rem' }}>
+      <span>CGT deducted</span><Box component="span" sx={{ textAlign: 'right' }}>{formatCurrency(cgt.paid ?? 0, 2)}</Box>
+      <span>CGT refunded</span><Box component="span" sx={{ textAlign: 'right' }}>−{formatCurrency(cgt.refunded, 2)}</Box>
+      <b>Net CGT</b><Box component="b" sx={{ textAlign: 'right' }}>{formatCurrency(tax ?? 0, 2)}</Box>
     </Box>
   );
+}
+
+function Tile({ label, amount, format, tip }) {
+  const t = useFx();
+  const box = (
+    <Box tabIndex={tip ? 0 : undefined} sx={{ bgcolor: t.surface2, border: `1px solid ${t.hairline}`, borderRadius: '14px', px: 1.5, py: 1, cursor: tip ? 'help' : undefined }}>
+      <Typography sx={{ fontSize: '0.66rem', color: t.muted, fontWeight: 600, whiteSpace: 'nowrap' }}>{label}</Typography>
+      <Typography data-numeric component="div" sx={{ fontFamily: FONT_NUM, fontSize: '0.98rem', fontWeight: 650, letterSpacing: '-0.03em', color: t.ink, minWidth: 0 }}>{amount === null || amount === undefined ? '—' : <FitMoney value={amount} format={format} />}</Typography>
+      {tip && <Typography sx={{ fontSize: '0.62rem', color: t.muted }}>incl. refund</Typography>}
+    </Box>
+  );
+  return tip ? <Tooltip title={tip} arrow>{box}</Tooltip> : box;
 }

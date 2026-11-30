@@ -44,7 +44,7 @@ function fundsResult(d: Ledger, feedData: FundsFeed | undefined, start: string, 
   const today = todayIso();
   return memo(fundsCache, d, `${start}|${end}|${today}|${idOf(feedData)}`, () => {
     const { funds, amcs, prices } = fundInputs(d, feedData);
-    const analysis = analyzeFunds({ entries: d.entries, components: d.components, prices, funds, amcs, start, end, today });
+    const analysis = analyzeFunds({ entries: d.entries, components: d.components, prices, checkpoints: d.checkpoints ?? [], funds, amcs, start, end, today });
     return { analysis, day: fundDayChanges(analysis.positions, prices) };
   });
 }

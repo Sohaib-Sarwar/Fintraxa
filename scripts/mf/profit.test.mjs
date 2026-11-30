@@ -20,7 +20,7 @@ test('realized = proceeds − FIFO cost; paid CGT only on realized; 15% only on 
   const s1 = sell('2026-08-10', 150, 15, 2250, 2220);
   const a = analyzeFunds({ entries: [b1, b2, s1], components: [C(s1, 'cgt', 30)], prices: [P(16, '2026-10-31')], ...FY });
   // FIFO cost of 150 = 1,000 + 50 × 12 = 1,600 → gain 650; CGT 30 → net 620.
-  assert.deepEqual(a.totals.realized, { gross: 650, cgt: 30, charges: 0, net: 620, sales: 1 });
+  assert.deepEqual(a.totals.realized, { gross: 650, cgt: 30, charges: 0, net: 620, sales: 1, cgtPaid: 30, cgtRefunded: 0 });
   // Held 50 @16 = 800, cost 600 → gross 200, 15% = 30, net 170.
   assert.deepEqual(a.totals.unrealized, { gross: 200, tax: 30, net: 170, rate: 0.15 });
   assert.equal(a.totals.invested, 600);
@@ -259,4 +259,89 @@ test('a lot priced only by units × NAV is costed to the paisa, so months, total
   // 11 − 10.01 = 0.99 each → 1.98 in August, in the total and in the month.
   assert.equal(a.totals.realized.net, 1.98);
   assert.equal(a.months.find((m) => m.month === '2026-08').net, 1.98);
+});
+
+// Statement balance checkpoints (UBL prints transaction units to 2 dp, the balance to 4 dp).
+const CP = (date, units, fund = 'F') => ({ account_id: 'A', fund_id: fund, unit_class: '', as_of: date, units: String(units) });
+
+test('a printed 4-dp balance sets the units (cost unchanged), so value = balance × NAV to the paisa', () => {
+  // Printed: bought 719.62 units for 75,000 at NAV 104.2219; the AMC's own balance is 719.6184.
+  const b = E({ entry_type: 'purchase', trade_date: '2026-07-01', unit_delta: '719.62', nav: '104.2219', gross_amount: '75000', net_amount: '75000', cash_direction: 'investor_pays' });
+  const a = analyzeFunds({ entries: [b], checkpoints: [CP('2026-07-01', '719.6184')], prices: [P('104.2219', '2026-10-31')], ...FY });
+  assert.equal(a.positions[0].units, 719.6184);
+  assert.equal(a.totals.invested, 75000);                       // nothing extra was paid for the fraction
+  assert.equal(a.totals.value, 75000);                           // 719.6184 × 104.2219 = 74,999.9969
+  assert.deepEqual(a.positions[0].entries.map((e) => e.entry_type), ['purchase']); // checkpoints are never listed
+  // Without the checkpoint the 2-dp units overvalue it by 16 paisa: 719.62 × 104.2219 = 75,000.1637.
+  assert.equal(analyzeFunds({ entries: [b], prices: [P('104.2219', '2026-10-31')], ...FY }).totals.value, 75000.16);
+});
+
+test('fewer units than the ledger: the newest lot is trimmed and its cost kept; a later sale realizes against it', () => {
+  const b1 = E({ entry_type: 'purchase', trade_date: '2026-07-01', unit_delta: '100.00', nav: '10', gross_amount: '1000', net_amount: '1000', cash_direction: 'investor_pays' });
+  const b2 = E({ entry_type: 'purchase', trade_date: '2026-07-02', unit_delta: '50.00', nav: '10', gross_amount: '500', net_amount: '500', cash_direction: 'investor_pays' });
+  const s = sell('2026-08-01', 149.99, 11, 1649.89, 1649.89);
+  const a = analyzeFunds({ entries: [b1, b2, s], checkpoints: [CP('2026-07-02', '149.9900')], ...FY });
+  // The balance said 149.99: the 50-unit lot holds 49.99 units still costing 500. Selling all 149.99 for 1,649.89
+  // realizes 1,649.89 − 1,500 = 149.89 and leaves nothing held and nothing invested.
+  assert.equal(a.totals.realized.gross, 149.89);
+  assert.equal(a.totals.invested, 0);
+  assert.equal(a.positions[0].units, 0);
+});
+
+test('a balance more than rounding away from the ledger is not forced (a row is missing): flagged instead', () => {
+  const b = E({ entry_type: 'purchase', trade_date: '2026-07-01', unit_delta: '100', nav: '10', gross_amount: '1000', net_amount: '1000', cash_direction: 'investor_pays' });
+  const a = analyzeFunds({ entries: [b], checkpoints: [CP('2026-07-01', '101.2')], prices: [P(10, '2026-10-31')], ...FY });
+  assert.equal(a.positions[0].units, 100);
+  assert.ok(a.positions[0].flags.includes('units_differ_from_statement'));
+});
+
+test('a checkpoint is applied after every row of its day, and only to holdings that have rows', () => {
+  const b = E({ entry_type: 'purchase', trade_date: '2026-07-01', unit_delta: '10.00', nav: '10', gross_amount: '100', net_amount: '100', cash_direction: 'investor_pays' });
+  const b2 = E({ entry_type: 'purchase', trade_date: '2026-07-01', unit_delta: '5.00', nav: '10', gross_amount: '50', net_amount: '50', cash_direction: 'investor_pays' });
+  const a = analyzeFunds({ entries: [b, b2], checkpoints: [CP('2026-07-01', '15.0042'), CP('2026-07-01', '3', 'OTHER')], prices: [P(10, '2026-10-31')], ...FY });
+  assert.equal(a.positions.length, 1);
+  assert.equal(a.positions[0].units, 15.0042);
+  assert.equal(a.totals.invested, 150);
+});
+
+test('totals carry CGT deducted and refunded separately (cgt = paid − refunded)', () => {
+  const b = buy('2026-07-01', 100, 10);
+  const s = sell('2026-08-01', 50, 12, 600, 570);
+  const r = E({ entry_type: 'cgt_refund_reinvest', trade_date: '2026-09-01', unit_delta: '1', nav: '12', gross_amount: '12', net_amount: '12', cash_direction: 'none' });
+  const a = analyzeFunds({ entries: [b, s, r], components: [C(s, 'cgt', 30), C(r, 'cgt_refund', 12)], prices: [P(12, '2026-10-31')], ...FY });
+  assert.equal(a.totals.realized.cgtPaid, 30);
+  assert.equal(a.totals.realized.cgtRefunded, 12);
+  assert.equal(a.totals.realized.cgt, 18);
+});
+
+test('a balance that empties every lot books the leftover cost on its own day, so months, ranges and totals agree', () => {
+  // Bought 100.01 units for 1,001.09; sold 100.00 on 15 Aug for 1,100; the statement says 0.0000 on 30 Sep.
+  const b = E({ entry_type: 'purchase', trade_date: '2026-07-01', unit_delta: '100.01', nav: '10.01', gross_amount: '1001.09', net_amount: '1001.09', cash_direction: 'investor_pays' });
+  const s = sell('2026-08-15', 100, 11, 1100, 1100);
+  const a = analyzeFunds({ entries: [b, s], checkpoints: [CP('2026-09-30', '0.0000')], ...FY });
+  // FIFO cost of 100.00 of 100.01 units of 1,001.09 = 1,000.99 → August gain 99.01; the 0.01 unit's 0.10 is booked on 30 Sep.
+  assert.deepEqual(a.months.map((m) => [m.month, m.gross]), [['2026-07', 0], ['2026-08', 99.01], ['2026-09', -0.1], ['2026-10', 0]]);
+  assert.equal(a.totals.realized.gross, 98.91);
+  assert.equal(a.totals.realized.sales, 1);                      // the adjustment is not a sale
+  assert.equal(a.totals.invested, 0);
+  const aug = analyzeFunds({ entries: [b, s], checkpoints: [CP('2026-09-30', '0.0000')], start: '2026-08-01', end: '2026-08-31', today: '2026-10-31' });
+  assert.equal(aug.totals.realized.gross, 99.01);                // an August range is unchanged by the later balance
+});
+
+test('a balance dated before the first row, or printed coarser than the rows, is not applied', () => {
+  const b = E({ entry_type: 'purchase', trade_date: '2026-07-10', unit_delta: '100.1234', nav: '10', gross_amount: '1001.23', net_amount: '1001.23', cash_direction: 'investor_pays' });
+  const before = analyzeFunds({ entries: [b], checkpoints: [CP('2026-07-01', '0.0300')], prices: [P(10, '2026-10-31')], ...FY });
+  assert.equal(before.positions[0].units, 100.1234);
+  const coarse = analyzeFunds({ entries: [b], checkpoints: [CP('2026-07-10', '100.12')], prices: [P(10, '2026-10-31')], ...FY });
+  assert.equal(coarse.positions[0].units, 100.1234);           // a closing printed "100.12" beside 4-dp units would lose precision
+  const fine = analyzeFunds({ entries: [b], checkpoints: [CP('2026-07-10', '100.1236')], prices: [P(10, '2026-10-31')], ...FY });
+  assert.equal(fine.positions[0].units, 100.1236);
+});
+
+test('a later matching balance clears the "units differ" flag', () => {
+  const b = E({ entry_type: 'purchase', trade_date: '2026-07-01', unit_delta: '100', nav: '10', gross_amount: '1000', net_amount: '1000', cash_direction: 'investor_pays' });
+  const b2 = E({ entry_type: 'purchase', trade_date: '2026-08-01', unit_delta: '1.2', nav: '10', gross_amount: '12', net_amount: '12', cash_direction: 'investor_pays' });
+  const a = analyzeFunds({ entries: [b, b2], checkpoints: [CP('2026-07-01', '101.2'), CP('2026-08-01', '101.2')], prices: [P(10, '2026-10-31')], ...FY });
+  assert.ok(!a.positions[0].flags.includes('units_differ_from_statement'));
+  assert.equal(a.positions[0].units, 101.2);
 });

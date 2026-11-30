@@ -39,7 +39,7 @@ export type DividendSummary = { count: number; gross: number; tax: number; zakat
 
 export const summarize = summarizeJs as Loose as (txns: Txn[], range: { start: string; end: string }, today?: string, o?: { passive?: PassiveAnalysis }) => Summary;
 export const analyzeFunds = analyzeFundsJs as Loose as (o: {
-  entries: unknown[]; components: unknown[]; prices: unknown[]; funds: Record<string, unknown>; amcs: Record<string, unknown>; start: string; end: string; today: string;
+  entries: unknown[]; components: unknown[]; prices: unknown[]; checkpoints?: unknown[]; funds: Record<string, unknown>; amcs: Record<string, unknown>; start: string; end: string; today: string;
 }) => FundsAnalysis;
 export const analyzeStocks = analyzeStocksJs as Loose as (trades: unknown[], o: { live: Record<string, unknown>; history: Record<string, unknown>; start: string; end: string; today: string }) => StocksAnalysis;
 export const normSymbol = normSymbolJs as (s: unknown) => string;

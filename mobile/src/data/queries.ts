@@ -80,6 +80,20 @@ const ENTRY_COLS = [
   'nav::text', 'unit_delta::text', 'gross_amount::text', 'net_amount::text',
 ].join(',');
 
+/**
+ * Unit balances the statements printed (4 dp), per holding and date: the engine sets units to them when the ledger
+ * differs by rounding (UBL prints transaction units to 2 dp). Empty when unavailable — figures then rest on the ledger.
+ */
+async function unitCheckpoints(): Promise<Ledger['checkpoints']> {
+  try {
+    const { data, error } = await supabase.rpc('mf_unit_checkpoints');
+    if (error || !Array.isArray(data)) return [];
+    return (data as { units: unknown }[]).map((c) => ({ ...c, units: String(c.units) })) as Ledger['checkpoints'];
+  } catch {
+    return [];
+  }
+}
+
 export function useLedger() {
   const uid = useUid();
   return useQuery({
@@ -99,7 +113,7 @@ export function useLedger() {
         ? await fetchAll(() => supabase.from('mf_nav_history').select('id, fund_id, nav_date, price::text, price_kind, source, imported_at')
           .in('fund_id', fundIds).order('nav_date').order('id'))
         : [];
-      return { entries, components, funds, amcs, accounts, navs } as unknown as Ledger;
+      return { entries, components, funds, amcs, accounts, navs, checkpoints: await unitCheckpoints() } as unknown as Ledger;
     },
   });
 }

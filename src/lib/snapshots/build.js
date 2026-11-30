@@ -20,14 +20,13 @@
  * identical by scripts/sync-snapshot-engine.mjs; a test fails if they drift).
  */
 import Decimal from 'decimal.js';
-import { liveEntries, replayHolding, priceBook } from '../mf/profit.js';
+import { liveEntries, replayHolding, priceBook, withCheckpoints, heldUnits } from '../mf/profit.js';
 import { normSymbol, replayStock, stockPriceAt, stockByTime } from '../psx/portfolio.js';
 import { cashFlows, savingsAt } from '../home/combine.js';
 
-export const SNAPSHOT_VERSION = 'snap-1.5.0'; // 1.5: MF FIFO cost redeemed to the paisa (profit 2.1); 1.4: PSX realized dated by settlement; 1.3: daily return; 1.2: monthly savings
+export const SNAPSHOT_VERSION = 'snap-1.6.0'; // 1.6: MF statement balance checkpoints; 1.5: MF FIFO cost redeemed to the paisa (profit 2.1); 1.4: PSX realized dated by settlement; 1.3: daily return; 1.2: monthly savings
 const DAY = 86_400_000;
 const ZERO = new Decimal(0);
-const DUST_UNITS = new Decimal('0.01');
 
 /** Every ISO date from `from` to `to`, inclusive. */
 export function daysBetween(from, to) {
@@ -66,8 +65,10 @@ function stepper(tradeDates, compute) {
 
 /** Mutual funds: holding rows per day + per-day totals. */
 function fundDays(mf, days, today) {
-  const live = liveEntries(mf.entries ?? []);
-  if (!live.length) return null;
+  const real = liveEntries(mf.entries ?? []);
+  if (!real.length) return null;
+  // Statement balances (4 dp) as checkpoints, exactly as the screens' engine applies them.
+  const live = withCheckpoints(real, mf.checkpoints ?? []);
   const comps = new Map();
   for (const c of mf.components ?? []) {
     if (!comps.has(c.entry_id)) comps.set(c.entry_id, []);
@@ -91,7 +92,7 @@ function fundDays(mf, days, today) {
     for (const x of full.taxEvents) bump(x.date, 'cgt', x.amount);
     const state = stepper(list.map((e) => e.trade_date), (upTo) => {
       const r = replayHolding(list.filter((e) => e.trade_date <= upTo), comps);
-      const units = r.units.gt(DUST_UNITS) ? r.units : ZERO;
+      const units = heldUnits(r);
       return { units, cost: units.isZero() ? ZERO : r.lots.reduce((s, l) => s.plus(l.cost), ZERO), costKnown: r.lots.every((l) => l.costKnown) };
     });
     return { key, fundId, name: mf.funds?.[fundId]?.name ?? 'Fund', realized, state };
@@ -192,7 +193,7 @@ export function dayReturn({ value, prevValue, flow = 0, dividend = 0 }) {
 
 /**
  * @param {object} a
- * @param {{ entries, components, prices, funds, amcs }} a.mf       prices: captured + statement NAVs
+ * @param {{ entries, components, prices, checkpoints?, funds, amcs }} a.mf  prices: captured + statement NAVs; checkpoints: printed balances
  * @param {{ trades, history }} a.psx                               captured closes by symbol (oldest first)
  * @param {{ transactions, dividends }} a.finance                   for savings
  * @param {string} a.from  first day to snapshot (ISO)
