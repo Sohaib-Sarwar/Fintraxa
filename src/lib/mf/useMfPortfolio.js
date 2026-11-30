@@ -14,6 +14,7 @@ import { useAuthStore } from '../../store/authStore';
 import { mufapFundsQuery, fundBySlug } from '../marketQueries';
 import { computePortfolio } from './engine';
 import { analyzeFunds } from './profit';
+import { fundPerformance } from './fundPerformance';
 import { todayIso } from '../dateRange';
 
 export const MF_LEDGER_KEY = 'mf-ledger';
@@ -146,22 +147,28 @@ export function useMfAnalysis(range, { amcId = 'all', fundId = 'all' } = {}) {
   const ledger = useQuery(mfLedgerQuery(user?.id));
   const market = useQuery(mufapFundsQuery());
   const { start, end } = range;
+  // Pakistan's calendar day, not UTC's (which lags by five hours after midnight); a dependency, so a tab left open
+  // past midnight recomputes.
+  const today = todayIso();
   const analysis = useMemo(() => {
     const d = ledger.data;
     if (!d) return null;
-    const { funds, amcs, prices } = buildInputs(d, market.data);
+    const { funds, amcs, prices, bySlug } = buildInputs(d, market.data);
     const entries = d.entries.filter((e) => (fundId === 'all' || e.fund_id === fundId)
       && (amcId === 'all' || funds[e.fund_id]?.amc_id === amcId));
-    // Pakistan's calendar day, not UTC's (which lags by five hours after midnight).
-    const a = analyzeFunds({ entries, components: d.components, prices, checkpoints: d.checkpoints ?? [], funds, amcs, start, end, today: todayIso() });
+    const a = analyzeFunds({ entries, components: d.components, prices, checkpoints: d.checkpoints ?? [], funds, amcs, start, end, today });
     const cgt = new Map();
     for (const c of d.components) if (c.component_type === 'cgt') cgt.set(c.entry_id, (cgt.get(c.entry_id) ?? 0) + Number(c.amount));
     for (const p of a.allPositions) {
       p.account = d.accounts.find((x) => x.id === p.accountId) ?? null;
       p.entries = p.entries.map((e) => ({ ...e, cgt: cgt.get(e.id) ?? null }));
+      // The fund's own NAV performance (latest day, MTD, YTD) with MUFAP's published return as a check.
+      const f = funds[p.fundId];
+      const quote = f?.mufap_slug ? bySlug[f.mufap_slug] ?? null : null;
+      p.performance = fundPerformance({ prices, fundId: p.fundId, category: f?.category ?? quote?.category ?? null, quote, today });
     }
     return a;
-  }, [ledger.data, market.data, start, end, amcId, fundId]);
+  }, [ledger.data, market.data, start, end, amcId, fundId, today]);
   return { analysis, ledger: ledger.data, isLoading: ledger.isLoading, error: ledger.error };
 }
 

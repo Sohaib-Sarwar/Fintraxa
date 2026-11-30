@@ -1,8 +1,11 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { fundStamp, type PriceStamp } from '@/data/engines';
+import { fundPerformance, fundStamp, type PriceStamp } from '@/data/engines';
 import { useFundsAnalysis } from '@/data/portfolio';
+import { useFundsFeed, useLedger } from '@/data/queries';
+import { fundInputs } from '@/data/selectors';
+import { FundPerformancePill, FundPerformanceSheet } from '@/features/invest/FundPerformance';
 import { RangeButton } from '@/features/range/RangeButton';
 import { usePeriod } from '@/features/range/usePeriod';
 import { shortDate, todayIso } from '@/lib/dates';
@@ -33,6 +36,23 @@ export default function FundDetail() {
   const x = analysis?.allPositions.find((pos) => pos.key === key);
   const right = <RangeButton />;
   const [stamp, setStamp] = useState<PriceStamp | null>(null);
+  const [perfOpen, setPerfOpen] = useState(false);
+  // The fund's own NAV performance (owner, 2026-11-30): from the prices already loaded for the profit engine (statement,
+  // AMC page, MUFAP captures, refreshes) — no extra request — with MUFAP's published return beside it as a check.
+  const ledger = useLedger();
+  const feed = useFundsFeed();
+  // The position key is `account|fund|class` (profit.js positionKey): the fund id is its middle part.
+  const fundId = typeof key === 'string' ? key.split('|')[1] ?? null : null;
+  const today = todayIso();   // NAVs published a day ahead stay out of today's figures
+  const { perf, category } = useMemo(() => {
+    const d = ledger.data;
+    if (!d || !fundId) return { perf: null, category: null };
+    const fund = d.funds.find((f) => f.id === fundId) ?? null;
+    const { prices } = fundInputs(d, feed.data);
+    const quote = fund?.mufap_slug ? feed.data?.data.find((q) => q.slug === fund.mufap_slug) ?? null : null;
+    const cat = fund?.category ?? quote?.category ?? null;
+    return { perf: fundPerformance({ prices, fundId, category: cat, quote, today }), category: cat };
+  }, [ledger.data, feed.data, fundId, today]);
 
   if (isLoading && !analysis) return <Screen back title="Mutual fund" right={right}><Skeleton height={200} radius={22} /><Gap h={space.md} /><Skeleton height={160} radius={22} /></Screen>;
   if (!x) return <Screen back title="Mutual fund" right={right}><EmptyState title="Nothing in this period" body={`No entries for this fund by the end of ${period.label}.`} /></Screen>;
@@ -56,6 +76,7 @@ export default function FundDetail() {
             <Text style={styles.small} numberOfLines={1}>
               {x.amcName ?? 'Mutual fund'}
             </Text>
+            {perf ? <FundPerformancePill perf={perf} onPress={() => setPerfOpen(true)} /> : null}
           </View>
         </View>
         <Text style={[styles.small, { marginTop: space.lg }]}>{x.isOpen ? (past ? `Value on ${shortDate(range.end)}` : 'Current value') : `Fully redeemed · realized in ${period.label}`}</Text>
@@ -93,6 +114,8 @@ export default function FundDetail() {
         <ChevronRight size={18} color={GLASS_INK2} />
       </BlackGlass>
       <PriceStampSheet stamp={stamp} logo={<AmcLogo code={x.amcCode} name={x.amcName} size={40} />} onClose={() => setStamp(null)} />
+      <FundPerformanceSheet perf={perf} open={perfOpen} onClose={() => setPerfOpen(false)} name={x.fundName ?? 'Fund'}
+        category={category} logo={<AmcLogo code={x.amcCode} name={x.amcName} size={40} />} />
     </Screen>
   );
 }

@@ -335,6 +335,9 @@ export function useFundsFeed() {
         fetchedAt: j.freshness?.fetched_at ?? null,
         data: (j.data ?? []).map((f) => ({
           slug: f.slug, fund_name: f.fund_name, category: f.category, amc: f.amc, nav: f.nav, repurchase_price: f.repurchase_price, validity_date: f.validity_date,
+          // Only the three periods the fund page shows (keeps the persisted cache small).
+          return_basis: f.return_basis ?? null, returns_as_of: f.returns_as_of ?? null,
+          returns: f.returns ? { d1: f.returns.d1 ?? null, mtd: f.returns.mtd ?? null, ytd: f.returns.ytd ?? null } : null,
         })),
       };
     },
