@@ -246,6 +246,12 @@ export function replayHolding(list, componentsByEntry) {
   return { lots, units, confirmed, realizations, taxEvents, income, deposits, withdrawals, flags };
 }
 
+/** A forward-dated NAV counts for a past day only when dated at most this many days after it (sanity bound). */
+const AHEAD_DAYS = 7;
+/** The end of a day in Pakistan (UTC+5, no daylight saving), in ms: midnight PKT = 19:00 UTC. */
+const dayEndMs = (iso) => Date.parse(`${iso}T19:00:00Z`);
+const addDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+
 /**
  * Latest price on or before `date` for each fund: market feed, statement valuations, then trade NAVs.
  *
@@ -253,14 +259,20 @@ export function replayHolding(list, componentsByEntry) {
  * `date`: MUFAP publishes NAVs with a forward validity date (on Sun 8 Nov 2026 it posted
  * UBL Stock Advantage valid for 9 Nov and Al Ameen Islamic Cash valid for 10 Nov). The
  * on-or-before rule alone dropped those and valued today's holdings at months-old
- * statement NAVs. Past dates keep the price known on that date.
+ * statement NAVs.
+ *
+ * A past day closes at the newest price published by its end (owner, 2026-12-01): its own NAVs, plus a
+ * forward-dated NAV already fetched by midnight PKT, i.e. the price "now" showed that evening. A money-market
+ * fund's NAV dated 1 Dec is announced on the evening of 30 Nov and holds the income up to 30 Nov, so 30 Nov
+ * closes on it; the on-or-before rule alone closed 30 Nov a day of income short. A row without a fetch time
+ * (statement NAVs, trade NAVs) counts from its own date only.
  */
 export function priceBook(prices, entries, today) {
   const obs = new Map();
   const add = (fundId, date, price, source, fetchedAt = null, kind = null) => {
     if (!fundId || !date || price === null || price === undefined || Number(price) <= 0) return;
     if (!obs.has(fundId)) obs.set(fundId, []);
-    obs.get(fundId).push({ date, price: new Decimal(String(price)), source, fetchedAt, kind });
+    obs.get(fundId).push({ date, price: new Decimal(String(price)), source, fetchedAt, kind, fetchedMs: fetchedAt ? Date.parse(fetchedAt) : NaN });
   };
   for (const p of prices) add(p.fund_id, p.date, p.price, p.source, p.fetched_at ?? null, p.kind ?? null);
   for (const e of entries) if (e.nav) add(e.fund_id, e.price_date ?? e.trade_date, e.nav, 'statement');
@@ -272,8 +284,14 @@ export function priceBook(prices, entries, today) {
     const list = obs.get(fundId);
     if (!list) return null;
     if (today && date >= today) return list[list.length - 1];
+    const end = dayEndMs(date);
+    const limit = addDays(date, AHEAD_DAYS);
     let best = null;
-    for (const o of list) { if (o.date <= date) best = o; else break; }
+    for (const o of list) {
+      if (o.date <= date) best = o;
+      else if (o.date > limit) break;
+      else if (o.fetchedMs < end) best = o;
+    }
     return best;
   };
 }

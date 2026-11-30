@@ -225,6 +225,28 @@ test("today's value uses MUFAP's newest NAV even though MUFAP dates it forward",
   assert.equal(past.totals.value, 34525.03);
 });
 
+test('a past day closes on the NAV published by its end: a forward-dated NAV fetched that evening, never one fetched later', () => {
+  // Money-market fund: the NAV dated Tue 1 Dec (101) is announced on the evening of Mon 30 Nov; the one dated
+  // Mon 30 Nov (100) was announced on Fri 27 Nov. 1,000 units bought @ 99 = 99,000.
+  const b = buy('2026-11-02', 1000, 99);
+  const at = (price, date, fetched) => ({ fund_id: 'F', price: String(price), date, source: 'amc', fetched_at: fetched });
+  const evening = [at(100, '2026-11-30', '2026-11-27T15:35:00Z'), at(101, '2026-12-01', '2026-11-30T13:58:00Z')];
+  const nov = (prices) => analyzeFunds({ entries: [b], prices, start: '2026-11-01', end: '2026-11-30', today: '2026-12-01' }).totals.value;
+  // 18:58 PKT on 30 Nov: 30 Nov closes on 101 — what "now" showed that evening — not 100.
+  assert.equal(nov(evening), 101000);
+  // Fetched at 00:00:01 PKT on 1 Dec: not known by the end of 30 Nov → 100.
+  assert.equal(nov([evening[0], { ...evening[1], fetched_at: '2026-11-30T19:00:01Z' }]), 100000);
+  // No fetch time (a statement or trade NAV): from its own date only.
+  assert.equal(nov([evening[0], { ...evening[1], fetched_at: null }]), 100000);
+  // Fri 27 Nov (and so the weekend) closes on Monday's NAV, announced on Friday evening.
+  const fri = analyzeFunds({ entries: [b], prices: evening, start: '2026-11-01', end: '2026-11-27', today: '2026-12-01' });
+  assert.equal(fri.totals.value, 100000);
+  // A NAV dated more than a week ahead never counts for a past day, whatever its fetch time.
+  assert.equal(nov([evening[0], at(150, '2026-12-08', '2026-11-30T10:00:00Z')]), 100000);
+  // Today is unchanged: the newest NAV.
+  assert.equal(analyzeFunds({ entries: [b], prices: evening, start: '2026-11-01', end: '2026-11-30', today: '2026-11-30' }).totals.value, 101000);
+});
+
 test('FIFO cost of units redeemed is to the paisa (AMC convention) and the cost of a holding is conserved', () => {
   // One lot: 3 units for Rs 100.00 (33.333… each). Sell 1, then 1, then the last 1, each for Rs 40.
   const b = E({ entry_type: 'purchase', trade_date: '2026-07-01', unit_delta: '3', nav: '33.3333', gross_amount: '100', net_amount: '100', cash_direction: 'investor_pays' });

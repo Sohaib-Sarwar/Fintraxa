@@ -3,12 +3,12 @@
  *   prefs hydrated → (fingerprint on? system prompt : silent) → vault open → session read → ready.
  *
  * While signed in:
- *  - Idle in the app for the Auto-lock time (min 1 min, default 5) → lock (fingerprint) or sign out with the reason,
+ *  - Idle in the app for the Auto-lock time (min 1 min, default 5) → lock (fingerprint) or sign out (no notice, owner 2026-12-01),
  *    with no countdown window (owner, 2026-11-28: the "Still there?" timer was removed). Any touch, key or scroll
  *    counts (lib/activity.ts) — also inside Modal windows and, on the web build, anywhere in the document.
  *  - Away in the background for the Auto-lock time (0 = at once) → lock / sign out on return. Screens the app opened
  *    itself (file / photo picker, fingerprint prompt, a link) are not "away" for up to 10 min (holdSession).
- *  - 12 hours since the user last signed in → sign in again (the token's own sign-in time; reason shown).
+ *  - 12 hours since the user last signed in → sign in again (the token's own sign-in time).
  * Starting the app: the phone app was closed → session ends (owner, 2026-11-15) — except an update restart and
  * Android ending the app behind a picker it opened; the phone web keeps the session on a reload of the same tab
  * used within the Auto-lock time (a browser reload or tab restore is not closing the app).
@@ -79,8 +79,8 @@ function checkSession() {
     now, lastActive: lastActiveAt(), idleMs: phoneIdleMs(autoLockMinutes), warnMs: 0,
     authAt: authTimeFromToken(session.access_token),
   });
-  if (st.state === 'expired') { endSession('expired').catch(() => {}); return; }
-  if (st.state === 'idle') autoLock('idle').catch(() => {});
+  if (st.state === 'expired') { endSession().catch(() => {}); return; }
+  if (st.state === 'idle') autoLock().catch(() => {});
 }
 
 /** Remember when the app was last used (persisted), so a fresh start can tell a reload from a closed app. */
@@ -137,11 +137,11 @@ export function useSession(): Boot {
       if (state === 'background') {
         leftAt.current = Date.now();
         persistActive();
-        if (autoLockMinutes === 0 && holdUntil() <= Date.now()) autoLock('away');
+        if (autoLockMinutes === 0 && holdUntil() <= Date.now()) autoLock();
       } else if (state === 'active') {
         const verdict = onReturn({ now: Date.now(), leftAt: leftAt.current, autoLockMinutes, holdUntil: holdUntil() });
         leftAt.current = null;
-        if (verdict === 'lock') { autoLock('away'); return; }
+        if (verdict === 'lock') { autoLock(); return; }
         markActive();
         checkSession(); // the 12-hour limit may have passed while away
       }

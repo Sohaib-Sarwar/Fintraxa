@@ -189,7 +189,7 @@ function useDoubleBackExit() {
       const bar = useTabBarProps.getState().props;
       if (bar && bar.state.routes[bar.state.index]?.name !== 'index') return false; // the navigator goes back to Home
       // Leaving the app signs out (owner, 2026-11-15) — or locks, with fingerprint unlock on — then exits.
-      if (Date.now() - armedAt < EXIT_WINDOW_MS) { autoLock('closed').catch(() => {}).finally(() => BackHandler.exitApp()); return true; }
+      if (Date.now() - armedAt < EXIT_WINDOW_MS) { autoLock().catch(() => {}).finally(() => BackHandler.exitApp()); return true; }
       armedAt = Date.now();
       ToastAndroid.show('Press back again to exit', ToastAndroid.SHORT);
       return true;
