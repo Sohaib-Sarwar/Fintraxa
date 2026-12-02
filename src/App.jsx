@@ -1,5 +1,5 @@
 import { useEffect, useMemo, Suspense, lazy } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { ThemeProvider, CssBaseline } from '@mui/material';
 import { Dialog, DialogContent, DialogActions, Button, Typography, Box } from '@mui/material';
 import { useAuthStore } from './store/authStore';
@@ -41,6 +41,8 @@ const MFSection = lazy(LOAD.mf);
 const MFImportReview = lazy(LOAD.mfReview);
 const PSXSection = lazy(LOAD.psx);
 const AiCopilot = lazy(LOAD.ai);
+/* The public landing page: its own chunk, never prefetched for signed-in users. */
+const Landing = lazy(() => import('./features/landing/Landing'));
 
 /** After the first page is up, fetch every other page's code while the browser is idle, so moving between pages never waits for a download. */
 function prefetchPages() {
@@ -58,11 +60,25 @@ const page = (Element, variant = 'dashboard') => (
 );
 const FullLoader = BrandLoader;
 
+/** Black, like the landing page, while its chunk loads (no white flash for a light-theme visitor). */
+const landingPage = (
+  <ErrorBoundary>
+    <Suspense fallback={<Box sx={{ minHeight: '100dvh', bgcolor: '#000' }} />}><Landing /></Suspense>
+  </ErrorBoundary>
+);
+
+/**
+ * Signed in: the app. Signed out: the landing page at "/" for a visitor, and the sign-in screen for every app
+ * path (a bookmark of /funds) and after a sign-out in this tab (`signedOut`), so signing out never lands on
+ * the marketing page.
+ */
 function ProtectedRoute({ children }) {
   const user = useAuthStore((s) => s.user);
   const loading = useAuthStore((s) => s.loading);
+  const signedOut = useAuthStore((s) => s.signedOut);
+  const { pathname } = useLocation();
   if (loading) return <FullLoader />;
-  if (!user) return <Navigate to="/auth" replace />;
+  if (!user) return pathname === '/' && !signedOut ? landingPage : <Navigate to="/login" replace />;
   return children;
 }
 
@@ -71,6 +87,8 @@ export default function App() {
   const user = useAuthStore((s) => s.user);
   const loading = useAuthStore((s) => s.loading);
   const themeMode = useAppStore((s) => s.themeMode);
+  const { pathname } = useLocation();
+  const onLanding = !user && pathname === '/';
   const snackbar = useAppStore((s) => s.snackbar);
   const hideSnackbar = useAppStore((s) => s.hideSnackbar);
   const confirmDialog = useAppStore((s) => s.confirmDialog);
@@ -93,10 +111,14 @@ export default function App() {
     <ThemeProvider theme={theme}>
       <CssBaseline />
       <Routes>
+        {/* /auth stays as it was: password-recovery and confirmation emails link there. */}
         <Route
           path="/auth"
           element={user ? <Navigate to="/home" replace /> : <ErrorBoundary><AuthPage /></ErrorBoundary>}
         />
+        {/* Same element shape on both, so switching between them keeps the page mounted (the slide animates). */}
+        <Route path="/login" element={user ? <Navigate to="/home" replace /> : <ErrorBoundary><AuthPage mode="signin" /></ErrorBoundary>} />
+        <Route path="/signup" element={user ? <Navigate to="/home" replace /> : <ErrorBoundary><AuthPage mode="signup" /></ErrorBoundary>} />
         <Route path="/" element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
           <Route index element={page(IEDashboard)} />
           <Route path="home" element={page(HomeDashboard)} />
@@ -123,12 +145,12 @@ export default function App() {
           <Route path="ai" element={page(AiCopilot)} />
         </Route>
         {/* Anything else — a stale bookmark, a typo, a link from an older
-            version — lands on the dashboard rather than a blank screen. */}
-        <Route path="*" element={<Navigate to={user ? '/home' : '/auth'} replace />} />
+            version — lands on the dashboard (or the landing page) rather than a blank screen. */}
+        <Route path="*" element={<Navigate to={user ? '/home' : '/'} replace />} />
       </Routes>
 
       {/* Global Snackbar */}
-      <InstallPrompt />
+      {onLanding ? null : <InstallPrompt />}
       <GlassToast open={snackbar.open} id={snackbar.at} message={snackbar.message} severity={snackbar.severity} onClose={hideSnackbar} />
 
       {/* Confirmation Dialog */}

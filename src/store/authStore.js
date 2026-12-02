@@ -39,6 +39,10 @@ export const useAuthStore = create((set) => ({
   loading: true,
   /** Set when the session could not be read at all — a dead client or no network. */
   initError: null,
+  /** True once this tab has seen a sign-out (any reason): "/" then goes to /login rather than the landing page.
+   *  Cleared when the sign-in screen opens, so its link back to "/" shows the landing page. */
+  signedOut: false,
+  clearSignedOut: () => set({ signedOut: false }),
 
   initialize: async () => {
     try {
@@ -72,6 +76,7 @@ export const useAuthStore = create((set) => ({
         user: session?.user ?? null,
         loading: false,
         recovering: event === 'PASSWORD_RECOVERY',
+        ...(event === 'SIGNED_OUT' ? { signedOut: true } : null),
       });
     });
     authSubscription = subscription;
@@ -155,7 +160,7 @@ export const useAuthStore = create((set) => ({
     // Local state is cleared either way — the user asked to be signed out and
     // the UI must reflect that — but the error is surfaced rather than
     // discarded, so a failed server-side revocation is not reported as success.
-    set({ user: null, session: null, recovering: false });
+    set({ user: null, session: null, recovering: false, signedOut: true });
     signingOut = false;
     await forgetUserData().catch(() => {});
     if (error) throw error;
