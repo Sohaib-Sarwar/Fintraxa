@@ -369,7 +369,7 @@ function InvestScreen({ on, reduce }) {
     <>
       <Header title="Stocks" />
       <div style={{ position: 'absolute', top: CONTENT_TOP, left: PAD, width: CARD_W }}>
-        <MoneyCard art="/landing/card-obsidian.webp" label="PSX shares" value="822,159"
+        <MoneyCard art="/landing/card-milkyway.webp" scrim label="PSX shares" value="822,159"
           aside={<Change up good pct="7.72%" sub="unrealized" />}
           holders={[{ label: 'Invested', value: '763,213' }, { label: 'Unrealized', value: '58,946', color: P.pos }, { label: 'Realized', value: '3,205' }]} />
         <ChartPanel title="December 2026" icons={[ChartColumn, CircleDashed]} height={chartH}>
