@@ -18,8 +18,8 @@
 export const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 /** Calls per user per day (PKT). The key is shared, so one account must not be able to spend it. */
 export const LIMITS = { chat: 150, insights: 60, news: 20, scan: 40 };
-/** Fastest first; a busy or retired model falls through to the next. */
-export const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'];
+/** Fastest first; a busy or retired model falls through to the next. (2.5 models were retired for new keys, 2026-12.) */
+export const MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash'];
 export const TOPICS = ['portfolio', 'dividends', 'opportunities'];
 export const TONES = ['good', 'watch', 'risk', 'idea'];
 export const SCAN_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf'];
@@ -105,29 +105,36 @@ export function publicError(status, body) {
 // ─── one-shot JSON calls (insights, news, scan) ─────────────────────────────────────────────────────────────────────
 
 /**
- * POST generateContent down the model chain: a busy (429/5xx) or missing (404) model gives way to the next one.
+ * POST generateContent down the model chain: a busy (429/5xx) or missing (404) model gives way to the next one, and a
+ * model that is only briefly overloaded (503) gets one more try after a short pause. The error reported is the most
+ * useful one seen (busy / quota beats "model not found", which only means a retired fallback).
  * → { json, model }  (json = Google's response body)
  */
-export async function generate({ key, models, request, fetchImpl = globalThis.fetch, timeoutMs = 45_000 }) {
+export async function generate({ key, models, request, fetchImpl = globalThis.fetch, timeoutMs = 45_000, pauseMs = 1500 }) {
   let last = null;
+  const keep = (e) => { if (!last || last.status === 404 || e.status !== 404) last = e; };
   for (const model of models) {
-    let res;
-    try {
-      res = await fetchImpl(`${BASE}/models/${encodeURIComponent(model)}:generateContent`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-        body: JSON.stringify(request),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-    } catch {
-      last = { status: 503, body: {} };
-      continue;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let res;
+      try {
+        res = await fetchImpl(`${BASE}/models/${encodeURIComponent(model)}:generateContent`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+          body: JSON.stringify(request),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch {
+        keep({ status: 503, body: {} });
+        break;
+      }
+      const body = await res.json().catch(() => ({}));
+      if (res.ok) return { json: body, model };
+      console.warn(`gemini ${model} ${res.status}: ${String(body?.error?.message ?? '').slice(0, 200)}`);
+      keep({ status: res.status, body });
+      if (res.status === 503 && attempt === 0) { await new Promise((r) => setTimeout(r, pauseMs)); continue; }
+      break;
     }
-    const body = await res.json().catch(() => ({}));
-    if (res.ok) return { json: body, model };
-    console.warn(`gemini ${model} ${res.status}: ${String(body?.error?.message ?? '').slice(0, 200)}`);
-    last = { status: res.status, body };
-    if (![404, 429, 500, 502, 503, 504].includes(res.status)) break;
+    if (![404, 429, 500, 502, 503, 504].includes(last?.status)) break;
   }
   const e = publicError(last?.status ?? 503, last?.body ?? {});
   throw new HttpError(e.status, e.body.error.reason, e.body.error.message);

@@ -194,7 +194,9 @@ export function screenShares(board, { heldSymbols = new Set(), heldSectors = new
     perSector.set(sec, (perSector.get(sec) ?? 0) + 1);
     out.push({
       symbol: s.symbol, name: s.name, sector: sec, price: num(s.current), peRatio: num(s.pe_ratio), dividendYieldPct: num(s.dividend_yield),
-      change1yPct: num(s.change_1y_pct), marketCapBn: num(s.market_cap) ? Math.round(Number(s.market_cap) / 1e8) / 10 : null,
+      change1yPct: num(s.change_1y_pct),
+      oneYear: num(s.change_1y_pct) === null ? null : `${num(s.change_1y_pct) < 0 ? 'down' : 'up'} ${Math.abs(num(s.change_1y_pct))}% over 1 year`,
+      marketCapBn: num(s.market_cap) ? Math.round(Number(s.market_cap) / 1e8) / 10 : null,
     });
     if (out.length === limit) break;
   }

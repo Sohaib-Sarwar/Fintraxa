@@ -144,9 +144,12 @@ test('generate: a busy or missing model hands over to the next; a bad request st
     if (model === 'm2') return new Response('{}', { status: 404 });
     return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }), { status: 200 });
   };
-  const out = await generate({ key: 'TEST_KEY_PLACEHOLDER', models: ['m1', 'm2', 'm3'], request: {}, fetchImpl });
+  const out = await generate({ key: 'TEST_KEY_PLACEHOLDER', models: ['m1', 'm2', 'm3'], request: {}, fetchImpl, pauseMs: 1 });
   assert.equal(out.model, 'm3');
-  assert.deepEqual(calls, ['m1', 'm2', 'm3']);
+  assert.deepEqual(calls, ['m1', 'm1', 'm2', 'm3']); // an overloaded model gets one more try
+  // Busy first, then a retired fallback: the user hears "busy", not "model not available".
+  const busyThenGone = async (url) => (String(url).includes('/a:') ? new Response('{}', { status: 429 }) : new Response('{}', { status: 404 }));
+  await assert.rejects(generate({ key: 'k', models: ['a', 'b'], request: {}, fetchImpl: busyThenGone, pauseMs: 1 }), (e) => e.status === 429 && e.reason === 'busy');
   const stop = async () => new Response(JSON.stringify({ error: { message: 'API key not valid.' } }), { status: 400 });
   await assert.rejects(generate({ key: 'k', models: ['a', 'b'], request: {}, fetchImpl: stop }), (e) => e.status === 503 && e.reason === 'not_configured');
   assert.deepEqual(chatModels({ models: [{ name: 'models/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', supportedGenerationMethods: ['generateContent'] }, { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] }] }),

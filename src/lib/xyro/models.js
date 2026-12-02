@@ -16,7 +16,7 @@ const LIST_TIMEOUT_MS = 5000;
 const key = (uid) => `${NS}.${uid || 'anon'}.models`;
 
 /** Used only when the list cannot be read at all (newest families first). */
-export const GUESS_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3-flash-lite', 'gemini-3-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'];
+export const GUESS_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3-flash-lite', 'gemini-3-flash'];
 
 const versionOf = (id) => Number((String(id).match(/^gemini-(\d+(?:\.\d+)?)/i) ?? [])[1] ?? 0);
 const isPreview = (id) => /(preview|exp|experimental|-latest|\d{2}-\d{2}$)/i.test(id);

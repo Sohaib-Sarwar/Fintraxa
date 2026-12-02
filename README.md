@@ -24,7 +24,7 @@
   <img src="https://img.shields.io/badge/LLM-Google%20Gemini-1a73e8?logo=googlegemini&logoColor=white" alt="Google Gemini" />
   <img src="https://img.shields.io/badge/Mobile-Expo%20SDK%2058-000?logo=expo" alt="Expo" />
   <img src="https://img.shields.io/badge/Deploy-Vercel-000?logo=vercel" alt="Vercel" />
-  <img src="https://img.shields.io/badge/tests-TEST_COUNT%20passing-2ea44f" alt="Tests" />
+  <img src="https://img.shields.io/badge/tests-694%20passing-2ea44f" alt="Tests" />
 </p>
 
 <a href="docs/demo/fintraxa-demo.mp4"><img src="docs/demo/demo-poster.png" alt="Fintraxa demo video: click to play" width="900" /></a>
@@ -79,6 +79,17 @@ those figures and explains them, and the server rejects any AI sentence that quo
 
 | Ask Xyro about your money | AI review of your holdings |
 |---|---|
+| ![Xyro chat: a grounded Gemini answer, then an instant on-device answer](docs/demo/xyro-chat.gif) | ![AI review panel on the PSX portfolio](docs/demo/holdings-review.gif) |
+| **AI Copilot: one-screen portfolio overview** | **Ideas to research, screened from live data** |
+| ![AI Copilot tiles](docs/demo/ai-copilot.gif) | ![Ideas panel with P/E, yield and 1-year figures](docs/demo/ai-ideas.gif) |
+| **Dividend outlook** | **Scan a receipt into a transaction** |
+| ![Dividend outlook panel](docs/demo/dividend-outlook.gif) | ![Receipt scanning with Gemini vision](docs/demo/receipt-scan.gif) |
+| **No API key in the browser: daily allowance** | **PSX & MUFAP market data service** |
+| ![Settings: Xyro runs on the server key](docs/demo/no-api-key.gif) | ![Market data microservice dashboard](docs/demo/market-microservice.gif) |
+
+<sub>The full narrated walkthrough (4 minutes, captions) is <a href="docs/demo/fintraxa-demo.mp4">docs/demo/fintraxa-demo.mp4</a>.</sub>
+
+---|---|
 | ![Xyro chat answering a diversification question](docs/demo/xyro-chat.gif) | ![AI review panel on the PSX portfolio](docs/demo/holdings-review.gif) |
 | **AI Copilot: review, dividends, ideas, news** | **Scan a receipt into a transaction** |
 | ![AI Copilot page](docs/demo/ai-copilot.gif) | ![Receipt scanning](docs/demo/receipt-scan.gif) |

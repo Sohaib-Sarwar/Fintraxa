@@ -176,7 +176,7 @@ export const IDLE_MS = 15_000;
  * accurate; the larger Flash models follow only as fallbacks. Preview and
  * "thinking-first" models are left out: they are what made answers hang.
  */
-export const FAST_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'];
+export const FAST_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash']; // 2.5 retired for new keys (2026-12)
 
 const sleep = (ms, signal) => new Promise((resolve, reject) => {
   const id = setTimeout(resolve, ms);
