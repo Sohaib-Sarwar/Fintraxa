@@ -3,9 +3,9 @@ import { Box, useMediaQuery } from '@mui/material';
 import { motion, useInView, useReducedMotion, useScroll, useSpring, useTransform } from 'framer-motion';
 import {
   ArrowDownRight, ArrowUpRight, Banknote, CandlestickChart, ChartColumn, ChartPie, CircleDashed, House, Nfc, PiggyBank,
-  Plus, ShoppingBag, Smartphone, TrendingUp, Wallet,
+  Plus, ShoppingBag, TrendingUp, Wallet,
 } from 'lucide-react';
-import { Cta, Eyebrow, Rise } from './parts';
+import { Eyebrow, Rise } from './parts';
 import { T, LIME, EASE, MAX_W, GUTTER, FONT_DISPLAY, FONT_TEXT, headingInk } from './kit';
 
 /*
@@ -434,11 +434,8 @@ export default function PhoneShowcase() {
           </Rise>
           <Rise delay={0.12}>
             <Box component="p" sx={{ m: 0, mt: 2, color: T.ink2, fontFamily: FONT_TEXT, fontSize: { xs: '1rem', md: '1.125rem' }, lineHeight: 1.55, maxWidth: 440, mx: { xs: 'auto', md: 0 } }}>
-              Built with Expo and React Native. Install it on iPhone or Android from <Box component="span" sx={{ color: T.ink, whiteSpace: 'nowrap' }}>fintraxa.vercel.app/m</Box> with Add to Home Screen.
+              The same engines and AI, built with Expo and React Native for iPhone and Android.
             </Box>
-          </Rise>
-          <Rise delay={0.18} sx={{ mt: 4 }}>
-            <Cta href="/m" variant="glass" startIcon={<Smartphone size={17} />}>Open the phone app</Cta>
           </Rise>
         </Box>
 
