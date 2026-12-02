@@ -10,6 +10,7 @@ import StockLogo from '../../components/StockLogo';
 import DividendDialog from './DividendDialog';
 import DividendTransactions from './DividendTransactions';
 import { useUpcomingDividends } from '../../lib/psx/useUpcomingDividends';
+import AiReviewButton from '../ai/AiReviewButton';
 
 /** Cash dividends: what came in for the selected range, month by month, and from which stocks. */
 export default function Dividends() {
@@ -30,6 +31,7 @@ export default function Dividends() {
 
   const actions = (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+      <AiReviewButton topic="dividends" />
       {all.length > 0 && (
         <Tooltip title="All dividend transactions" arrow>
           <IconButton aria-label="All dividend transactions" onClick={() => setLedger(true)}

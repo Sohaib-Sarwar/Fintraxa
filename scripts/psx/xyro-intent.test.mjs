@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { detectPeriod, detectIntent, relevantRecords, withRecords, thinkingSteps } from '../../src/lib/xyro/intent.js';
 import { buildRequest, thinkingFor } from '../../src/lib/xyro/gemini.js';
 import { buildSnapshot } from '../../src/lib/xyro/context.js';
+const CONN = { endpoint: 'https://example.supabase.co/functions/v1/xyro', headers: { Authorization: 'Bearer USER_JWT_PLACEHOLDER' } };
 
 const TODAY = '2026-11-08';
 const P = (q) => { const p = detectPeriod(q, TODAY); return p && [p.start, p.end, p.label]; };
@@ -97,7 +98,7 @@ test('speed: a model that never sends a first word is cut off and the next fast 
   assert.equal(FAST_MODELS[0], 'gemini-3.5-flash-lite');
   const calls = [];
   const fetchImpl = (url, opts) => {
-    const model = decodeURIComponent(String(url).match(/models\/([^:]+):/)[1]);
+    const { model } = JSON.parse(opts.body);
     calls.push(model);
     if (model === 'stuck-model') {
       // Never answers; only our timeout's abort ends it.
@@ -107,7 +108,7 @@ test('speed: a model that never sends a first word is cut off and the next fast 
   };
   const t0 = Date.now();
   const out = await answerWithFallback({
-    apiKey: 'TEST_KEY_PLACEHOLDER', model: 'stuck-model', fallbacks: ['gemini-2.5-flash'], system: 's', history: [{ role: 'user', text: 'hi' }],
+    conn: CONN, model: 'stuck-model', fallbacks: ['gemini-2.5-flash'], system: 's', history: [{ role: 'user', text: 'hi' }],
     fetchImpl, firstWordMs: 150, idleMs: 150,
   });
   assert.equal(out, 'fast answer');
@@ -121,7 +122,7 @@ test('speed: the user pressing stop is not mistaken for a slow model', async () 
   const fetchImpl = (url, opts) => new Promise((_, reject) => opts.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
   setTimeout(() => ctrl.abort(), 50);
   await assert.rejects(
-    answerWithFallback({ apiKey: 'TEST_KEY_PLACEHOLDER', model: 'a', fallbacks: ['b'], system: 's', history: [{ role: 'user', text: 'hi' }], fetchImpl, signal: ctrl.signal, firstWordMs: 5000 }),
+    answerWithFallback({ conn: CONN, model: 'a', fallbacks: ['b'], system: 's', history: [{ role: 'user', text: 'hi' }], fetchImpl, signal: ctrl.signal, firstWordMs: 5000 }),
     (e) => e.name === 'AbortError',
   );
 });
@@ -135,19 +136,19 @@ test('model choice: the fastest family the key can use, newest first, stable bef
   const store = new Map();
   globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
   let listed = 0;
-  const fetchImpl = async () => { listed += 1; return new Response(JSON.stringify({ models: available.map((id) => ({ name: `models/${id}`, supportedGenerationMethods: id.startsWith('text-') ? ['embedContent'] : ['generateContent'] })) }), { status: 200 }); };
-  assert.equal((await modelsFor('u1', 'TEST_KEY_PLACEHOLDER', { fetchImpl }))[0], 'gemini-3.5-flash-lite');
-  await modelsFor('u1', 'TEST_KEY_PLACEHOLDER', { fetchImpl });
+  const fetchImpl = async () => { listed += 1; return new Response(JSON.stringify({ models: available.filter((id) => !id.startsWith('text-')).map((id) => ({ id })) }), { status: 200 }); };
+  assert.equal((await modelsFor('u1', CONN, { fetchImpl }))[0], 'gemini-3.5-flash-lite');
+  await modelsFor('u1', CONN, { fetchImpl });
   assert.equal(listed, 1); // cached for a day
   // Google unreachable and nothing cached: the newest known names, never the retired 2.0 ones.
-  const down = await modelsFor('u2', 'TEST_KEY_PLACEHOLDER', { fetchImpl: async () => { throw new TypeError('offline'); } });
+  const down = await modelsFor('u2', CONN, { fetchImpl: async () => { throw new TypeError('offline'); } });
   assert.deepEqual(down, GUESS_MODELS);
   assert.ok(!down.some((m) => m.startsWith('gemini-2.0')));
   // A chosen model goes first with the fastest others behind it; one the key no longer lists is treated as automatic.
   const { chainFor } = await import('../../src/lib/xyro/models.js');
-  assert.deepEqual(await chainFor('u1', 'TEST_KEY_PLACEHOLDER', 'gemini-3.5-flash', { fetchImpl }), ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.5-flash-lite-preview-11-2026', 'gemini-3-flash']);
-  assert.equal((await chainFor('u1', 'TEST_KEY_PLACEHOLDER', 'gemini-2.0-flash', { fetchImpl }))[0], 'gemini-3.5-flash-lite');
-  assert.equal((await chainFor('u1', 'TEST_KEY_PLACEHOLDER', 'auto', { fetchImpl }))[0], 'gemini-3.5-flash-lite');
+  assert.deepEqual(await chainFor('u1', CONN, 'gemini-3.5-flash', { fetchImpl }), ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.5-flash-lite-preview-11-2026', 'gemini-3-flash']);
+  assert.equal((await chainFor('u1', CONN, 'gemini-2.0-flash', { fetchImpl }))[0], 'gemini-3.5-flash-lite');
+  assert.equal((await chainFor('u1', CONN, 'auto', { fetchImpl }))[0], 'gemini-3.5-flash-lite');
   delete globalThis.localStorage;
 });
 

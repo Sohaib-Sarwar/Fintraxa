@@ -107,69 +107,77 @@ const sseResponse = (chunks, status = 200) => {
   };
 };
 
-test('gemini: streams text with the key in a header (never the URL)', async () => {
+const CONN = { endpoint: 'https://example.supabase.co/functions/v1/xyro', headers: { Authorization: 'Bearer USER_JWT_PLACEHOLDER', apikey: 'PUBLISHABLE_KEY_PLACEHOLDER' } };
+
+test('gemini: streams through the xyro function with the user session; no Gemini key in the browser', async () => {
   let seen;
   const fetchImpl = async (url, init) => { seen = { url, init }; return sseResponse(['data: {"candidates":[{"content":{"parts":[{"text":"You earned "}]}}]}\n\n', 'data: {"candidates":[{"content":{"parts":[{"text":"**Rs 120,000.10**"}]},"finishReason":"STOP"}]}\n\n']); };
   const parts = [];
-  const out = await streamAnswer({ apiKey: 'TEST_KEY_PLACEHOLDER', model: 'gemini-2.5-flash', system: 'S', history: [{ role: 'user', text: 'June?' }], onText: (s) => parts.push(s), fetchImpl });
+  const out = await streamAnswer({ conn: CONN, model: 'gemini-2.5-flash', system: 'S', history: [{ role: 'user', text: 'June?' }], onText: (s) => parts.push(s), fetchImpl });
   assert.equal(out, 'You earned **Rs 120,000.10**');
   assert.deepEqual(parts, ['You earned ', 'You earned **Rs 120,000.10**']);
-  assert.match(seen.url, /models\/gemini-2\.5-flash:streamGenerateContent\?alt=sse$/);
-  assert.doesNotMatch(seen.url, /TEST_KEY_PLACEHOLDER/);
-  assert.equal(seen.init.headers['x-goog-api-key'], 'TEST_KEY_PLACEHOLDER');
+  assert.equal(seen.url, CONN.endpoint);
+  assert.equal(seen.init.headers.Authorization, 'Bearer USER_JWT_PLACEHOLDER');
+  assert.equal(seen.init.headers['x-goog-api-key'], undefined);
+  const body = JSON.parse(seen.init.body);
+  assert.equal(body.action, 'chat');
+  assert.equal(body.model, 'gemini-2.5-flash');
+  assert.equal(body.request.systemInstruction.parts[0].text, 'S');
 });
 
 test('gemini: errors become plain, actionable messages', async () => {
-  assert.equal(mapError(400, { error: { message: 'API key not valid. Please pass a valid API key.' } }).code, 'invalid_key');
-  assert.equal(mapError(429, {}).code, 'quota');
+  assert.equal(mapError(401, {}).code, 'auth');
+  assert.equal(mapError(429, { error: { reason: 'daily_limit', message: 'You have used all 150 Xyro questions for today.' } }).code, 'limit');
+  assert.equal(mapError(429, { error: { reason: 'busy' } }).code, 'quota');
+  assert.equal(mapError(503, { error: { reason: 'not_configured' } }).code, 'config');
   assert.equal(mapError(404, {}).code, 'model');
   assert.equal(mapError(503, {}).code, 'unavailable');
-  await assert.rejects(streamAnswer({ apiKey: '', model: 'm', system: 's', history: [] }), { code: 'no_key' });
-  await assert.rejects(streamAnswer({ apiKey: 'k', model: 'm', system: 's', history: [], fetchImpl: async () => { throw new TypeError('Failed to fetch'); } }), { code: 'network' });
-  await assert.rejects(streamAnswer({ apiKey: 'k', model: 'm', system: 's', history: [], fetchImpl: async () => sseResponse(['data: {"promptFeedback":{"blockReason":"SAFETY"}}\n\n']) }), { code: 'blocked' });
-  await assert.rejects(streamAnswer({ apiKey: 'k', model: 'm', system: 's', history: [], fetchImpl: async () => ({ ok: false, status: 429, json: async () => ({}) }) }), { code: 'quota' });
+  await assert.rejects(streamAnswer({ conn: null, model: 'm', system: 's', history: [] }), { code: 'auth' });
+  await assert.rejects(streamAnswer({ conn: CONN, model: 'm', system: 's', history: [], fetchImpl: async () => { throw new TypeError('Failed to fetch'); } }), { code: 'network' });
+  await assert.rejects(streamAnswer({ conn: CONN, model: 'm', system: 's', history: [], fetchImpl: async () => sseResponse(['data: {"promptFeedback":{"blockReason":"SAFETY"}}\n\n']) }), { code: 'blocked' });
+  await assert.rejects(streamAnswer({ conn: CONN, model: 'm', system: 's', history: [], fetchImpl: async () => ({ ok: false, status: 429, json: async () => ({ error: { reason: 'daily_limit' } }) }) }), { code: 'limit' });
 });
 
 test('gemini: models list keeps chat models, newest stable Flash first', async () => {
-  const fetchImpl = async () => ({
-    ok: true, status: 200,
-    json: async () => ({ models: [
-      { name: 'models/gemini-2.0-flash', supportedGenerationMethods: ['generateContent'] },
-      { name: 'models/gemini-2.5-pro', supportedGenerationMethods: ['generateContent'] },
-      { name: 'models/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', supportedGenerationMethods: ['generateContent'] },
-      { name: 'models/gemini-3-flash-preview', supportedGenerationMethods: ['generateContent'] },
-      { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] },
-      { name: 'models/gemini-2.5-flash-image', supportedGenerationMethods: ['generateContent'] },
-    ] }),
-  });
-  const list = await listModels('k', fetchImpl);
-  // Every generateContent model is listed (embeddings are not); Xyro's own picker filters and orders them.
+  // The function already keeps generateContent models (chatModels in supabase/functions/xyro/handler.js).
+  let sent;
+  const fetchImpl = async (url, init) => {
+    sent = JSON.parse(init.body);
+    return { ok: true, status: 200, json: async () => ({ models: [
+      { id: 'gemini-2.0-flash' }, { id: 'gemini-2.5-pro' }, { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
+      { id: 'gemini-3-flash-preview' }, { id: 'gemini-2.5-flash-image' }, { id: 'text-embedding-004' },
+    ] }) };
+  };
+  const list = await listModels(CONN, fetchImpl);
+  assert.deepEqual(sent, { action: 'models' });
   assert.deepEqual(list.map((m) => m.id).sort(), ['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-image', 'gemini-2.5-pro', 'gemini-3-flash-preview']);
   assert.deepEqual(rankModels([{ id: 'gemini-1.5-flash' }, { id: 'gemini-3-flash' }]).map((m) => m.id), ['gemini-3-flash', 'gemini-1.5-flash']);
 });
 
-test('gemini: an overloaded model is retried, then the next model answers; a bad key stops at once', async () => {
+test('gemini: an overloaded model is retried, then the next model answers; a daily limit stops at once', async () => {
   const { answerWithFallback } = await import('../../src/lib/xyro/gemini.js');
   const calls = [];
   const sse = (text) => new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }] })}\n\n`, { status: 200 });
   const busy = () => new Response(JSON.stringify({ error: { code: 503, message: 'The model is overloaded.' } }), { status: 503 });
-  const fetchImpl = async (url) => {
-    const model = decodeURIComponent(String(url).match(/models\/([^:]+):/)[1]);
+  const fetchImpl = async (url, init) => {
+    const { model } = JSON.parse(init.body);
     calls.push(model);
     return model === 'gemini-x-flash' ? busy() : sse(`hello from ${model}`);
   };
   const switched = [];
   const out = await answerWithFallback({
-    apiKey: 'TEST_KEY_PLACEHOLDER', model: 'gemini-x-flash', fallbacks: ['gemini-2.5-flash'], system: 's', history: [{ role: 'user', text: 'hi' }],
+    conn: CONN, model: 'gemini-x-flash', fallbacks: ['gemini-2.5-flash'], system: 's', history: [{ role: 'user', text: 'hi' }],
     fetchImpl, onModel: (m) => switched.push(m),
   });
   assert.equal(out, 'hello from gemini-2.5-flash');
   assert.deepEqual(calls, ['gemini-x-flash', 'gemini-x-flash', 'gemini-2.5-flash']); // one retry, then the fallback
   assert.deepEqual(switched, ['gemini-x-flash', 'gemini-2.5-flash']);
 
-  const badKey = async () => new Response(JSON.stringify({ error: { code: 400, message: 'API key not valid. Please pass a valid API key.' } }), { status: 400 });
+  let limitCalls = 0;
+  const limited = async () => { limitCalls += 1; return new Response(JSON.stringify({ error: { code: 429, reason: 'daily_limit', message: 'You have used all 150 Xyro questions for today.' } }), { status: 429 }); };
   await assert.rejects(
-    answerWithFallback({ apiKey: 'TEST_KEY_PLACEHOLDER', model: 'a', fallbacks: ['b'], system: 's', history: [{ role: 'user', text: 'hi' }], fetchImpl: badKey }),
-    (e) => e.code === 'invalid_key' && /not valid/.test(e.detail),
+    answerWithFallback({ conn: CONN, model: 'a', fallbacks: ['b'], system: 's', history: [{ role: 'user', text: 'hi' }], fetchImpl: limited }),
+    (e) => e.code === 'limit' && /150/.test(e.message),
   );
+  assert.equal(limitCalls, 1); // the allowance is the user's, not the model's: no other model is tried
 });

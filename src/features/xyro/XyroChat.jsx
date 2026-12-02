@@ -3,11 +3,13 @@ import { Box, Typography, IconButton, InputBase, ButtonBase, Tooltip, Menu, Menu
 import {
   CloseRounded, OpenInFullRounded, CloseFullscreenRounded, AddRounded, ArrowUpwardRounded, StopRounded,
   BarChartRounded, ReceiptLongRounded, AccountBalanceWalletRounded, PaymentsRounded, ContentCopyRounded, CheckRounded,
-  ChatBubbleOutlineRounded, DeleteOutlineRounded, KeyRounded, EditNoteRounded, StorageRounded, ShieldOutlined, BoltRounded,
+  ChatBubbleOutlineRounded, DeleteOutlineRounded, EditNoteRounded, StorageRounded, ShieldOutlined, BoltRounded,
+  PieChartRounded, TrendingUpRounded,
 } from '@mui/icons-material';
 import { useAuthStore } from '../../store/authStore';
 import { useFx, FONT_TEXT } from '../../components/fx';
-import { useXyroConfig } from '../../lib/xyro/storage';
+import { useXyroConfig, forgetOldKey } from '../../lib/xyro/storage';
+import { xyroConnection, XYRO_ORIGIN } from '../../lib/xyro/server';
 import { useXyroData } from '../../lib/xyro/useXyroData';
 import { useXyroChat } from './useXyroChat';
 import { modelsFor } from '../../lib/xyro/models';
@@ -16,13 +18,14 @@ import XyroOrb from './XyroOrb';
 import Markdown from './Markdown';
 
 const SUGGESTIONS = [
-  { text: 'What did I earn in June?', icon: BarChartRounded },
-  { text: 'Where did my money go this month?', icon: ReceiptLongRounded },
+  { text: 'Is my portfolio diversified enough?', icon: PieChartRounded },
+  { text: 'Which dividends are coming up?', icon: PaymentsRounded },
   { text: 'What is my net worth now?', icon: AccountBalanceWalletRounded },
-  { text: 'How much did I get in dividends this year?', icon: PaymentsRounded },
+  { text: 'Where did my money go this month?', icon: ReceiptLongRounded },
+  { text: 'Which holding is my biggest loser?', icon: BarChartRounded },
+  { text: 'How did my mutual funds do this year?', icon: TrendingUpRounded },
 ];
 const FOLLOW_UPS = ['Compare it with the month before', 'Break it down by category', 'And for this fiscal year?', 'What were my biggest expenses?'];
-const openSettings = () => window.dispatchEvent(new CustomEvent('fintraxa:open-settings', { detail: { tab: 'xyro' } }));
 const when = (ms) => {
   const d = new Date(ms);
   const today = new Date();
@@ -32,33 +35,42 @@ const when = (ms) => {
 };
 
 /** The chat itself: header, conversation (or the welcome), and the input. */
-export default function XyroChat({ expanded, onToggleExpand, onClose, isMobile }) {
+export default function XyroChat({ expanded, onToggleExpand, onClose, isMobile, question, onQuestionTaken }) {
   const t = useFx();
   const mode = useTheme().palette.mode;
   const x = xyroTheme(mode);
   const user = useAuthStore((s) => s.user);
-  const { apiKey, model, hasKey } = useXyroConfig(user?.id);
+  const { model } = useXyroConfig(user?.id);
   const { system, data, loading } = useXyroData();
-  const chat = useXyroChat({ uid: user?.id, apiKey, model, system, data });
+  const chat = useXyroChat({ uid: user?.id, model, system, data });
   const [input, setInput] = useState('');
   const [menu, setMenu] = useState(null);
   const inputRef = useRef(null);
   const scrollRef = useRef(null);
   const stick = useRef(true);
-  const ready = hasKey && !!system;
+  const ready = !!system;
 
   useEffect(() => { if (!isMobile) inputRef.current?.focus(); }, [isMobile, chat.activeId]);
-  // Warm up while the user is still typing: open the connection to Google and make sure the model list is ready.
+  // Warm up while the user is still typing: open the connection to Fintraxa's AI function and make sure the model
+  // list is ready. A key saved by the older bring-your-own-key Xyro is removed from this browser.
   useEffect(() => {
-    if (!apiKey) return;
-    const href = 'https://generativelanguage.googleapis.com';
-    if (!document.querySelector(`link[rel="preconnect"][href="${href}"]`)) {
+    if (!user?.id) return;
+    forgetOldKey(user.id);
+    const href = XYRO_ORIGIN;
+    if (href && !document.querySelector(`link[rel="preconnect"][href="${href}"]`)) {
       const l = document.createElement('link');
       l.rel = 'preconnect'; l.href = href; l.crossOrigin = 'anonymous';
       document.head.appendChild(l);
     }
-    modelsFor(user?.id, apiKey).catch(() => {});
-  }, [apiKey, user?.id]);
+    xyroConnection().then((conn) => modelsFor(user.id, conn)).catch(() => {});
+  }, [user?.id]);
+  // A question handed over by another screen ("Ask Xyro" on an insight): asked once the data is ready.
+  useEffect(() => {
+    if (!question || !ready || chat.busy) return;
+    onQuestionTaken?.();
+    stick.current = true;
+    chat.send(question);
+  }, [question, ready, chat, onQuestionTaken]);
   // Follow the answer as it streams, unless the reader scrolled up.
   useEffect(() => {
     const el = scrollRef.current;
@@ -111,22 +123,9 @@ export default function XyroChat({ expanded, onToggleExpand, onClose, isMobile }
         Hi, I’m Xyro.
         <Box component="span" sx={{ display: 'block', color: x.accent }}>How can I help you today?</Box>
       </Typography>
-      {hasKey ? (
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1, mt: 3 }}>
-          {SUGGESTIONS.map((s) => <Suggestion key={s.text} s={s} x={x} disabled={!ready || chat.busy} onPick={submit} />)}
-        </Box>
-      ) : (
-        <Box sx={{ mt: 3, p: 1.75, borderRadius: '16px', bgcolor: x.chip, border: `1px solid ${x.chipBorder}`, display: 'flex', gap: 1.25, alignItems: 'flex-start' }}>
-          <KeyRounded sx={{ fontSize: 20, color: x.accent, mt: 0.25 }} />
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Typography sx={{ fontSize: '0.84rem', fontWeight: 650, color: t.ink }}>Connect Xyro to start</Typography>
-            <Typography sx={{ fontSize: '0.74rem', color: t.muted, mt: 0.25 }}>Add your API key in Settings, Xyro AI. It stays on this device.</Typography>
-            <ButtonBase onClick={openSettings} sx={{ mt: 1.25, height: 34, px: 1.75, borderRadius: 999, bgcolor: x.accent, color: x.accentInk, fontSize: '0.76rem', fontWeight: 650, fontFamily: 'inherit' }}>
-              Open settings
-            </ButtonBase>
-          </Box>
-        </Box>
-      )}
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1, mt: 3 }}>
+        {SUGGESTIONS.map((s) => <Suggestion key={s.text} s={s} x={x} disabled={!ready || chat.busy} onPick={submit} />)}
+      </Box>
     </Box>
   );
 
@@ -154,7 +153,7 @@ export default function XyroChat({ expanded, onToggleExpand, onClose, isMobile }
       <Box sx={{
         display: 'flex', alignItems: 'flex-end', gap: 0.75, p: 0.75, pl: 0.5, borderRadius: '26px', bgcolor: x.input,
         border: `1px solid ${x.glassBorder}`, backdropFilter: x.blur, WebkitBackdropFilter: x.blur,
-        boxShadow: mode === 'dark' ? 'none' : '0 10px 30px -18px rgba(60,50,140,0.45)', maxWidth: expanded ? 760 : 'none', mx: 'auto',
+        maxWidth: expanded ? 760 : 'none', mx: 'auto',
         '&:focus-within': { borderColor: x.accent },
       }}>
         <Tooltip title="New chat and history" arrow>
@@ -162,7 +161,7 @@ export default function XyroChat({ expanded, onToggleExpand, onClose, isMobile }
         </Tooltip>
         <Box sx={{ width: '1px', alignSelf: 'stretch', my: 1, bgcolor: x.glassBorder }} />
         <InputBase inputRef={inputRef} value={input} onChange={(e) => setInput(e.target.value)} multiline maxRows={5} fullWidth
-          placeholder={hasKey ? 'Ask Xyro anything about your money…' : 'Add your API key in Settings to start'} disabled={!hasKey}
+          placeholder="Ask Xyro anything about your money…"
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}
           inputProps={{ 'aria-label': 'Message Xyro', maxLength: 2000 }}
           sx={{ flex: 1, fontSize: '0.86rem', fontFamily: FONT_TEXT, color: t.ink, py: 1, px: 0.75, '& textarea::placeholder': { color: t.muted, opacity: 1 }, '& textarea': { scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' } } }} />
@@ -172,17 +171,15 @@ export default function XyroChat({ expanded, onToggleExpand, onClose, isMobile }
           </Tooltip>
         ) : (
           <IconButton onClick={() => submit()} disabled={!ready || !input.trim()} aria-label="Send"
-            sx={{ width: 40, height: 40, bgcolor: x.accent, color: x.accentInk, boxShadow: `0 6px 18px -6px ${x.accent}`, '&:hover': { bgcolor: x.accent, opacity: 0.9 }, '&.Mui-disabled': { bgcolor: x.accent, color: x.accentInk, opacity: 0.45 } }}>
+            sx={{ width: 40, height: 40, bgcolor: x.accent, color: x.accentInk, '&:hover': { bgcolor: x.accent, opacity: 0.9 }, '&.Mui-disabled': { bgcolor: x.accent, color: x.accentInk, opacity: 0.45 } }}>
             <ArrowUpwardRounded sx={{ fontSize: 20 }} />
           </IconButton>
         )}
       </Box>
-      {hasKey && !system && !loading && <Typography sx={{ fontSize: '0.66rem', color: t.muted, textAlign: 'center', mt: 0.75 }}>Could not read your data yet. Try again in a moment.</Typography>}
-      {hasKey && (
-        <Typography sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5, fontSize: '0.62rem', color: t.muted, mt: 0.6, opacity: 0.9 }}>
-          <ShieldOutlined sx={{ fontSize: 12 }} />Answers use your Fintraxa data. Check important figures.
-        </Typography>
-      )}
+      {!system && !loading && <Typography sx={{ fontSize: '0.66rem', color: t.muted, textAlign: 'center', mt: 0.75 }}>Could not read your data yet. Try again in a moment.</Typography>}
+      <Typography sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5, fontSize: '0.62rem', color: t.muted, mt: 0.6, opacity: 0.9 }}>
+        <ShieldOutlined sx={{ fontSize: 12 }} />Answers use your Fintraxa data. Not investment advice.
+      </Typography>
     </Box>
   );
 
@@ -300,13 +297,10 @@ function Steps({ steps = [], x }) {
         '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
       }} />
       <Box key={i} component="span" sx={{
-        fontSize: '0.8rem', fontWeight: 550, whiteSpace: 'nowrap',
-        background: `linear-gradient(90deg, ${t.muted} 0%, ${t.muted} 35%, ${x.accent} 50%, ${t.muted} 65%, ${t.muted} 100%)`, backgroundSize: '220% 100%',
-        WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent',
-        animation: 'xyro-sweep 1.6s linear infinite, xyro-in .28s ease-out',
-        '@keyframes xyro-sweep': { from: { backgroundPosition: '120% 0' }, to: { backgroundPosition: '-120% 0' } },
+        fontSize: '0.8rem', fontWeight: 550, whiteSpace: 'nowrap', color: t.muted,
+        animation: 'xyro-in .28s ease-out',
         '@keyframes xyro-in': { from: { opacity: 0, transform: 'translateY(4px)' }, to: { opacity: 1, transform: 'none' } },
-        '@media (prefers-reduced-motion: reduce)': { animation: 'none', color: t.muted, background: 'none' },
+        '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
       }}>
         {list[i]}…
       </Box>

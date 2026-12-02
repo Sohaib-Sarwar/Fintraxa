@@ -1,12 +1,14 @@
 /**
  * Chat sessions and the send loop. Sessions persist in this browser (see
- * lib/xyro/storage.js); each question goes to Gemini with the data snapshot as
- * the system instruction and the last turns of the current chat as context.
+ * lib/xyro/storage.js); each question goes to Gemini, through Fintraxa's xyro
+ * function, with the data snapshot as the system instruction and the last turns
+ * of the current chat as context.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getSessions, saveSessions, clearSessions, titleFrom, newId } from '../../lib/xyro/storage';
 import { answerWithFallback } from '../../lib/xyro/gemini';
 import { chainFor, clearCachedModels } from '../../lib/xyro/models';
+import { xyroConnection } from '../../lib/xyro/server';
 import { contextWindow } from '../../lib/xyro/context';
 import { detectIntent, relevantRecords, withRecords, thinkingSteps } from '../../lib/xyro/intent';
 import { instantAnswer } from '../../lib/xyro/instant';
@@ -14,7 +16,7 @@ import { todayIso } from '../../lib/dateRange';
 
 const CONTEXT_TURNS = 10; // enough for follow-ups ("and July?"); fewer tokens, faster first word
 
-export function useXyroChat({ uid, apiKey, model, system, data }) {
+export function useXyroChat({ uid, model, system, data }) {
   const [sessions, setSessions] = useState(() => getSessions(uid));
   const [activeId, setActiveId] = useState(null); // null = a fresh, unsaved chat
   const [draftMessages, setDraftMessages] = useState([]);
@@ -77,12 +79,14 @@ export function useXyroChat({ uid, apiKey, model, system, data }) {
       if (persist) commit(list); else setSessions(list);
     };
     try {
-      // 'auto': the fastest model this key can use (list cached for a day); a chosen model goes first, the fastest others back it up.
-      const chain = await chainFor(uid, apiKey, model);
+      // Through Fintraxa's function with this user's session; the Gemini key stays on the server.
+      // 'auto': the fastest model available (list cached for a day); a chosen model goes first, the fastest others back it up.
+      const conn = await xyroConnection();
+      const chain = await chainFor(uid, conn, model);
       const answer = await answerWithFallback({
         model: chain[0], fallbacks: chain.slice(1),
         // Only this question carries its records; earlier turns go as asked, which keeps the prompt small.
-        apiKey, system, history: contextWindow(history, CONTEXT_TURNS).map((m) => (m === userMsg ? { ...m, apiText } : m)), signal: ctrl.signal,
+        conn, system, history: contextWindow(history, CONTEXT_TURNS).map((m) => (m === userMsg ? { ...m, apiText } : m)), signal: ctrl.signal,
         onText: (so) => update({ role: 'model', text: so, at: now, pending: true, steps: pending.steps }),
       });
       update({ role: 'model', text: answer, at: Date.now() }, true);
@@ -98,7 +102,7 @@ export function useXyroChat({ uid, apiKey, model, system, data }) {
       abortRef.current = null;
       setBusy(false);
     }
-  }, [busy, system, data, messages, activeId, active, sessions, apiKey, model, uid, commit]);
+  }, [busy, system, data, messages, activeId, active, sessions, model, uid, commit]);
 
   const stop = useCallback(() => abortRef.current?.abort(), []);
   const newChat = useCallback(() => { abortRef.current?.abort(); setActiveId(null); setDraftMessages([]); }, []);

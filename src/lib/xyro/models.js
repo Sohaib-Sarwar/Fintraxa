@@ -3,7 +3,7 @@
  *
  * Google retires model versions on its own schedule (2.0, then 2.5 …), so a
  * hard-coded name stops working one day. Instead Xyro reads the models the
- * user's key can call (models.list), keeps that list on the device for a day,
+ * server's key can call (models.list through the xyro function), keeps that list on the device for a day,
  * and picks the fastest family available: Flash-Lite, then Flash, newest
  * version first, stable before preview. Pro and other slow, thinking-first
  * models are used only if nothing faster exists.
@@ -43,15 +43,15 @@ export function setCachedModels(uid, list) {
   return { ids, labels, at: Date.now() };
 }
 
-/** Every chat model the key can use, fastest first: the options shown in Settings. */
+/** Every chat model the server's key can use, fastest first: the options shown in Settings. */
 export const modelOptions = (cached) => (cached?.ids?.length ? pickFastModels(cached.ids, Infinity) : []);
 
 /**
  * The models to try for a setting: 'auto' → the fastest available; a chosen id →
  * that one first, then the fastest others (so a retired choice never breaks the chat).
  */
-export async function chainFor(uid, apiKey, setting, o) {
-  const fast = await modelsFor(uid, apiKey, o);
+export async function chainFor(uid, conn, setting, o) {
+  const fast = await modelsFor(uid, conn, o);
   // A saved model the key no longer lists (retired, or saved by an older version) counts as automatic.
   const known = getCachedModels(uid)?.ids;
   if (!setting || setting === 'auto' || (known?.length && !known.includes(setting))) return fast;
@@ -62,25 +62,25 @@ export function clearCachedModels(uid) {
 }
 
 /**
- * The models to try, in order, for this key. Reads the cached list (refreshed
+ * The models to try, in order. Reads the cached list (refreshed
  * daily); fetches it when missing, giving up after a few seconds so a question
  * is never held up by the lookup.
  */
-export async function modelsFor(uid, apiKey, { fetchImpl, now = Date.now() } = {}) {
+export async function modelsFor(uid, conn, { fetchImpl, now = Date.now() } = {}) {
   const cached = getCachedModels(uid);
   if (cached?.ids?.length && now - cached.at < TTL_MS) return pickFastModels(cached.ids);
   // One lookup at a time per user: the panel's warm-up and a quick first question share it.
   if (inflight.has(uid)) return inflight.get(uid);
-  const run = lookup(uid, apiKey, fetchImpl, cached).finally(() => inflight.delete(uid));
+  const run = lookup(uid, conn, fetchImpl, cached).finally(() => inflight.delete(uid));
   inflight.set(uid, run);
   return run;
 }
 
 const inflight = new Map();
-async function lookup(uid, apiKey, fetchImpl, cached) {
+async function lookup(uid, conn, fetchImpl, cached) {
   try {
     const list = await Promise.race([
-      listModels(apiKey, fetchImpl),
+      listModels(conn, fetchImpl),
       new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), LIST_TIMEOUT_MS)),
     ]);
     const ids = list.map((m) => m.id);
