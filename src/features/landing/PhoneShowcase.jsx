@@ -127,7 +127,7 @@ function MoneyCard({ art, scrim, label, value, aside, holders }) {
       padding: `${16 * K}px ${20 * K}px`, display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
       border: '0.5px solid rgba(255,255,255,0.12)', background: `#0A0A0B url(${art}) center / cover no-repeat`,
     }}>
-      {scrim ? <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg, rgba(0,0,0,0.30) 0%, rgba(0,0,0,0.05) 45%, rgba(0,0,0,0.55) 100%)' }} /> : null}
+      {scrim ? <div style={{ position: 'absolute', inset: 0, background: scrim === 'strong' ? 'rgba(0,0,0,0.38)' : 'linear-gradient(180deg, rgba(0,0,0,0.30) 0%, rgba(0,0,0,0.05) 45%, rgba(0,0,0,0.55) 100%)' }} /> : null}
       <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <Nfc size={24 * K} color={CARD_INK2} strokeWidth={1.7} />
         <img src="/brand/mark-256.png" alt="" width={42 * K} height={42 * K} style={{ display: 'block', objectFit: 'contain' }} />
@@ -369,7 +369,7 @@ function InvestScreen({ on, reduce }) {
     <>
       <Header title="Stocks" />
       <div style={{ position: 'absolute', top: CONTENT_TOP, left: PAD, width: CARD_W }}>
-        <MoneyCard art="/landing/card-milkyway.webp" scrim label="PSX shares" value="822,159"
+        <MoneyCard art="/landing/card-saturn.webp" scrim="strong" label="PSX shares" value="822,159"
           aside={<Change up good pct="7.72%" sub="unrealized" />}
           holders={[{ label: 'Invested', value: '763,213' }, { label: 'Unrealized', value: '58,946', color: P.pos }, { label: 'Realized', value: '3,205' }]} />
         <ChartPanel title="December 2026" icons={[ChartColumn, CircleDashed]} height={chartH}>
