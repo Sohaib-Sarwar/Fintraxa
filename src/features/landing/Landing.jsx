@@ -4,7 +4,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { motion, useMotionValueEvent, useReducedMotion, useScroll, useTransform } from 'framer-motion';
 import { ArrowRight, ArrowUpRight, ChevronRight, Play, Zap } from 'lucide-react';
 import { Cta } from './parts';
-import { Bento, Demo, FinalCta, HonestAi, Marquee, MarketData, Security, Stats, LogoCloud } from './sections';
+import { Bento, Demo, FinalCta, HonestAi, Marquee, MarketData, Security, Stats } from './sections';
 import PhoneShowcase from './PhoneShowcase';
 import {
   T, GLASS, MAX_W, GUTTER, NAV_LINKS, GITHUB_URL, MARKET_URL, FONT_DISPLAY, FONT_NUM, FONT_TEXT, SERIF, headingInk, scrollToId,
@@ -246,7 +246,6 @@ export default function Landing() {
       <Box component="main">
         <Hero onWatch={watch} phone={phone} />
         <Marquee />
-        <LogoCloud />
         <Demo ref={demo} />
         <Bento />
         <PhoneShowcase />
