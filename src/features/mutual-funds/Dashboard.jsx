@@ -10,6 +10,7 @@ import { assetRows } from '../../lib/snapshots/series';
 import { usePortfolioSnapshots } from '../../lib/snapshots/useSnapshots';
 import { FundDetailsDialog } from './MFDetails';
 import HoldingsPanel from './HoldingsPanel';
+import AiReviewButton from '../ai/AiReviewButton';
 
 const SIGNED = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${formatCurrency(Math.abs(n))}`;
 
@@ -39,7 +40,7 @@ export default function MFDashboard() {
   if (isLoading || !a) {
     return (
       <Box>
-        <PageHeader title="Mutual Funds" />
+        <PageHeader title="Mutual Funds" actions={<AiReviewButton topic="portfolio" />} />
         <Skeleton variant="rounded" height={isMobile ? 220 : 148} sx={{ borderRadius: '20px', mb: 2 }} />
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '7fr 5fr' }, gap: 2 }}>
           <Skeleton variant="rounded" height={320} sx={{ borderRadius: '20px' }} />
@@ -52,7 +53,7 @@ export default function MFDashboard() {
   if (!a.allPositions.length) {
     return (
       <Box>
-        <PageHeader title="Mutual Funds" />
+        <PageHeader title="Mutual Funds" actions={<AiReviewButton topic="portfolio" />} />
         <Panel sx={{ alignItems: 'center', textAlign: 'center', py: 7 }}>
           <Typography sx={{ fontSize: '1rem', fontWeight: 700, mb: 0.5 }}>No funds yet</Typography>
           <Typography sx={{ fontSize: '0.82rem', color: t.muted, mb: 2.5 }}>Upload a statement or add a purchase to start tracking.</Typography>
@@ -66,7 +67,7 @@ export default function MFDashboard() {
 
   return (
     <FitPage>
-      <PageHeader title="Mutual Funds" />
+      <PageHeader title="Mutual Funds" actions={<AiReviewButton topic="portfolio" />} />
       <MarketDataNotice feeds={['mufap']} />
 
       <SummaryCard

@@ -25,6 +25,7 @@ const LOAD = {
   mf: () => import('./features/mutual-funds/MFSection'),
   mfReview: () => import('./features/mutual-funds/ImportReview'),
   psx: () => import('./features/psx-stocks/PSXSection'),
+  ai: () => import('./features/ai/AiCopilot'),
 };
 const IEDashboard = lazy(LOAD.ie);
 const HomeDashboard = lazy(LOAD.home);
@@ -39,6 +40,7 @@ const SpendingInsights = lazy(LOAD.spending);
 const MFSection = lazy(LOAD.mf);
 const MFImportReview = lazy(LOAD.mfReview);
 const PSXSection = lazy(LOAD.psx);
+const AiCopilot = lazy(LOAD.ai);
 
 /** After the first page is up, fetch every other page's code while the browser is idle, so moving between pages never waits for a download. */
 function prefetchPages() {
@@ -118,6 +120,7 @@ export default function App() {
           <Route path="stocks/analytics" element={page(PSXSection)} />
           <Route path="stocks/research" element={page(PSXSection)} />
           <Route path="stocks/tools" element={page(PSXSection)} />
+          <Route path="ai" element={page(AiCopilot)} />
         </Route>
         {/* Anything else — a stale bookmark, a typo, a link from an older
             version — lands on the dashboard rather than a blank screen. */}

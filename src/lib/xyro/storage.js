@@ -1,9 +1,8 @@
 /**
- * Xyro's local state: the Gemini API key, the chosen model and the chat
- * sessions. Everything lives in this browser's localStorage, namespaced by the
- * signed-in user's id, and never leaves the device except the key itself,
- * which goes to Google with each question. Every access is wrapped: storage
- * can be unavailable (private windows, blocked site data).
+ * Xyro's local state: the chosen model and the chat sessions, in this browser's
+ * localStorage, namespaced by the signed-in user's id. There is no API key here:
+ * Xyro runs on Fintraxa's server key (Edge Function `xyro`). Every access is
+ * wrapped: storage can be unavailable (private windows, blocked site data).
  */
 import { useSyncExternalStore } from 'react';
 
@@ -24,8 +23,10 @@ const write = (key, value) => {
   try { globalThis.dispatchEvent?.(new Event(EVENT)); } catch { /* not in a browser */ }
 };
 
-export const getApiKey = (uid) => read(k(uid, 'key'));
-export const setApiKey = (uid, key) => write(k(uid, 'key'), key ? String(key).trim() : null);
+/** Keys saved by the older, bring-your-own-key Xyro: removed from this browser (2026-12-02). */
+export function forgetOldKey(uid) {
+  try { globalThis.localStorage?.removeItem(k(uid, 'key')); } catch { /* storage unavailable */ }
+}
 export const getModel = (uid) => read(k(uid, 'model')) || DEFAULT_MODEL;
 export const setModel = (uid, model) => write(k(uid, 'model'), model || null);
 
@@ -56,14 +57,13 @@ export const titleFrom = (text) => {
 };
 export const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
-/** { apiKey, model } for a user, re-read whenever settings change (in this tab or another). */
+/** { model } for a user, re-read whenever settings change (in this tab or another). */
 const subscribe = (cb) => {
   globalThis.addEventListener?.(EVENT, cb);
   globalThis.addEventListener?.('storage', cb);
   return () => { globalThis.removeEventListener?.(EVENT, cb); globalThis.removeEventListener?.('storage', cb); };
 };
 export function useXyroConfig(uid) {
-  const apiKey = useSyncExternalStore(subscribe, () => getApiKey(uid), () => null);
   const model = useSyncExternalStore(subscribe, () => getModel(uid), () => DEFAULT_MODEL);
-  return { apiKey, model, hasKey: !!apiKey };
+  return { model };
 }

@@ -14,6 +14,7 @@ import StockLogo from '../../components/StockLogo';
 import { assetRows } from '../../lib/snapshots/series';
 import { usePortfolioSnapshots } from '../../lib/snapshots/useSnapshots';
 import StockDetailsDialog from './StockDetailsDialog';
+import AiReviewButton from '../ai/AiReviewButton';
 
 const SIGNED = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${formatCurrency(Math.abs(n))}`;
 const pct = (v) => (v === null || v === undefined ? '' : `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}%`);
@@ -40,7 +41,7 @@ export default function PSXDashboard() {
     // (sold = fully sold by the end of the selected range)
   }), [p]);
 
-  const title = <PageHeader title="PSX"
+  const title = <PageHeader title="PSX" actions={<AiReviewButton topic="portfolio" />}
     icon={<Box component="img" src="/psx.png" alt="" sx={{ width: 34, height: 34, borderRadius: '10px', objectFit: 'contain' }} />} />;
 
   if (isLoading || !p) {

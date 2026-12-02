@@ -10,7 +10,8 @@ import XyroChat from './XyroChat';
  * Xyro: the floating orb at the bottom right and the chat it opens, either as
  * a side window on the right or expanded to a large centred window. On phones
  * the chat is a full-screen sheet. Esc closes it. Other parts of the app can
- * open it with `window.dispatchEvent(new Event('fintraxa:open-xyro'))`.
+ * open it with `window.dispatchEvent(new Event('fintraxa:open-xyro'))`, or ask a question straight away with
+ * `new CustomEvent('fintraxa:open-xyro', { detail: { question } })` (the "Ask Xyro" links on AI insights).
  */
 export default function XyroLauncher() {
   const mode = useTheme().palette.mode;
@@ -19,9 +20,14 @@ export default function XyroLauncher() {
   const reduce = useReducedMotion();
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [question, setQuestion] = useState(null);
 
   useEffect(() => {
-    const onOpen = () => setOpen(true);
+    const onOpen = (e) => {
+      const q = typeof e?.detail?.question === 'string' ? e.detail.question.trim().slice(0, 500) : '';
+      if (q) setQuestion(q);
+      setOpen(true);
+    };
     window.addEventListener('fintraxa:open-xyro', onOpen);
     return () => window.removeEventListener('fintraxa:open-xyro', onOpen);
   }, []);
@@ -58,7 +64,7 @@ export default function XyroLauncher() {
                 sx={{
                   width: 60, height: 60, borderRadius: '50%', display: 'grid', placeItems: 'center',
                   bgcolor: x.glass, border: `1px solid ${x.glassBorder}`, backdropFilter: x.blur, WebkitBackdropFilter: x.blur,
-                  boxShadow: mode === 'dark' ? '0 14px 34px -10px rgba(0,0,0,0.9), 0 0 0 1px rgba(255,255,255,0.04)' : '0 14px 34px -12px rgba(40,60,120,0.45)',
+                  boxShadow: mode === 'dark' ? '0 14px 34px -10px rgba(0,0,0,0.9), 0 0 0 1px rgba(255,255,255,0.04)' : '0 14px 34px -12px rgba(10,12,16,0.25)',
                   transition: 'transform .2s', '&:hover': { transform: 'translateY(-2px)' }, '&:active': { transform: 'scale(0.96)' },
                   '&:focus-visible': { outline: `2px solid ${x.accent}`, outlineOffset: 3 },
                 }}>
@@ -73,7 +79,7 @@ export default function XyroLauncher() {
         {open && big && (
           <motion.div key="xyro-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={reduce ? { duration: 0 } : { duration: 0.2 }}
             onClick={() => setExpanded(false)}
-            style={{ position: 'fixed', inset: 0, zIndex: 1299, background: mode === 'dark' ? 'rgba(0,0,0,0.55)' : 'rgba(20,20,40,0.18)', backdropFilter: 'blur(3px)' }} />
+            style={{ position: 'fixed', inset: 0, zIndex: 1299, background: mode === 'dark' ? 'rgba(0,0,0,0.55)' : 'rgba(10,12,16,0.18)', backdropFilter: 'blur(3px)' }} />
         )}
       </AnimatePresence>
 
@@ -89,7 +95,8 @@ export default function XyroLauncher() {
               border: full ? 0 : `1px solid ${x.glassBorder}`, boxShadow: x.shadow, bgcolor: x.glass,
               backdropFilter: x.blur, WebkitBackdropFilter: x.blur, ...panelSx,
             }}>
-            <XyroChat expanded={big} isMobile={isMobile} onToggleExpand={() => setExpanded((v) => !v)} onClose={() => setOpen(false)} />
+            <XyroChat expanded={big} isMobile={isMobile} onToggleExpand={() => setExpanded((v) => !v)} onClose={() => setOpen(false)}
+              question={question} onQuestionTaken={() => setQuestion(null)} />
           </Box>
         )}
       </AnimatePresence>

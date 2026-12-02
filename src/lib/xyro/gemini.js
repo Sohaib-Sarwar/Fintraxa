@@ -1,26 +1,25 @@
 /**
- * Google Gemini over plain fetch (no SDK): list the models a key can use and
- * stream an answer. The key travels only in the x-goog-api-key header, never
- * in a URL, and is never logged.
+ * Xyro's model calls. The browser holds no Gemini key: every question goes to Fintraxa's own Edge Function `xyro`
+ * (supabase/functions/xyro) with the signed-in user's session, and the function adds the project's key, its policy and
+ * a daily allowance, then streams Gemini's answer back as server-sent events. This file builds the request, reads the
+ * stream and turns errors into plain sentences. `conn` = { endpoint, headers } from lib/xyro/server.js.
  */
-const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
 export class XyroError extends Error {
   constructor(code, message) { super(message); this.code = code; }
 }
 
-/** HTTP status + Google's error body → one plain sentence the user can act on. */
+/** HTTP status + the function's error body ({ error: { reason, message } }) → one plain sentence. */
 export function mapError(status, body) {
   const msg = String(body?.error?.message ?? '');
-  const reason = JSON.stringify(body?.error?.details ?? '');
-  // `detail` keeps the provider's own words for Settings, where they help fix a key.
-  const err = (code, text) => Object.assign(new XyroError(code, text), { detail: msg || null });
-  if (status === 400 && /api key|API_KEY_INVALID/i.test(msg + reason)) return err('invalid_key', 'The API key was not accepted. Check it in Settings, Xyro AI.');
-  if (status === 401 || status === 403) return err('invalid_key', /SERVICE_DISABLED|has not been used|disabled/i.test(msg + reason)
-    ? 'The Generative Language API is turned off for this key’s project. Enable it in Google Cloud, or create the key in Google AI Studio.'
-    : 'This API key is not allowed to answer here (check its restrictions). Fix it in Settings, Xyro AI.');
-  if (status === 429) return err('quota', 'The free limit for this key is used up for now. Wait a minute and try again.');
-  if (status === 404) return err('model', 'Xyro could not find a model this key can use. Check the key in Settings, Xyro AI.');
+  const reason = String(body?.error?.reason ?? '');
+  const err = (code, text) => Object.assign(new XyroError(code, text), { detail: null });
+  if (status === 401) return err('auth', 'Your session has ended. Sign in again to use Xyro.');
+  if (status === 429 && reason === 'daily_limit') return err('limit', msg || 'You have used today’s Xyro allowance. It resets at midnight.');
+  if (status === 429) return err('quota', 'Xyro is busy right now. Try again in a minute.');
+  if (status === 503 && reason === 'not_configured') return err('config', 'Xyro is not available right now. Try again later.');
+  if (status === 404) return err('model', 'That model is not available right now.');
+  if (status === 413) return err('request', 'That was too much to send at once. Try a shorter question.');
   if (status >= 500) return err('unavailable', 'Xyro’s AI service is busy right now. Try again in a moment.');
   return err('request', msg ? `Xyro could not answer: ${msg}` : 'Xyro could not answer that request.');
 }
@@ -83,10 +82,10 @@ export function splitSse(buffer) {
  * @returns {Promise<string>} the full answer
  */
 export async function streamAnswer({
-  apiKey, model, system, history, signal, onText, fetchImpl = globalThis.fetch, thinking = true,
+  conn, model, system, history, signal, onText, fetchImpl = globalThis.fetch, thinking = true,
   firstWordMs = FIRST_WORD_MS, idleMs = IDLE_MS, step = workingStep.get(model) ?? 0,
 }) {
-  if (!apiKey) throw new XyroError('no_key', 'Add your API key in Settings, Xyro AI.');
+  if (!conn?.endpoint || !conn?.headers?.Authorization) throw new XyroError('auth', 'Sign in again to use Xyro.');
   // Our own abort, linked to the caller's: a model that goes quiet (no first word in
   // firstWordMs, or a gap of idleMs mid-answer) is cut off with code 'slow' so the
   // next model can answer, instead of the chat hanging on "Writing your answer".
@@ -111,10 +110,10 @@ export async function streamAnswer({
   async function streamOnce() {
   let res;
   try {
-    res = await fetchImpl(`${BASE}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
+    res = await fetchImpl(conn.endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify(buildRequest({ system, history, model, thinking, step })),
+      headers: { ...conn.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'chat', model, request: buildRequest({ system, history, model, thinking, step }) }),
       signal: ctrl.signal,
     });
   } catch (e) {
@@ -130,7 +129,7 @@ export async function streamAnswer({
       const next = step + 1;
       const more = next < thinkingLadder(model).length;
       if (more) workingStep.set(model, next);
-      return streamAnswer({ apiKey, model, system, history, signal, onText, fetchImpl, thinking: more, step: more ? next : 0, firstWordMs, idleMs });
+      return streamAnswer({ conn, model, system, history, signal, onText, fetchImpl, thinking: more, step: more ? next : 0, firstWordMs, idleMs });
     }
     throw mapError(res.status, body);
   }
@@ -177,7 +176,7 @@ export const IDLE_MS = 15_000;
  * accurate; the larger Flash models follow only as fallbacks. Preview and
  * "thinking-first" models are left out: they are what made answers hang.
  */
-export const FAST_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'];
+export const FAST_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash']; // 2.5 retired for new keys (2026-12)
 
 const sleep = (ms, signal) => new Promise((resolve, reject) => {
   const id = setTimeout(resolve, ms);
@@ -215,13 +214,14 @@ export async function answerWithFallback({ model, fallbacks = FALLBACK_MODELS, o
   throw lastErr;
 }
 
-/** Models this key can call generateContent with, newest Flash first. */
-export async function listModels(apiKey, fetchImpl = globalThis.fetch) {
+/** Models the server's key can call generateContent with, newest Flash first (action "models" of the function). */
+export async function listModels(conn, fetchImpl = globalThis.fetch) {
+  if (!conn?.endpoint) throw new XyroError('auth', 'Sign in again to use Xyro.');
   let res;
   try {
-    res = await fetchImpl(`${BASE}/models?pageSize=200`, { headers: { 'x-goog-api-key': apiKey } });
+    res = await fetchImpl(conn.endpoint, { method: 'POST', headers: { ...conn.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'models' }) });
   } catch {
-    throw new XyroError('network', 'Could not reach Google to check the key. Check your connection and try again.');
+    throw new XyroError('network', 'Could not reach Xyro. Check your connection and try again.');
   }
   if (!res.ok) {
     let body = null;
@@ -229,10 +229,7 @@ export async function listModels(apiKey, fetchImpl = globalThis.fetch) {
     throw mapError(res.status, body);
   }
   const data = await res.json();
-  return rankModels((data?.models ?? [])
-    .filter((m) => (m.supportedGenerationMethods ?? []).includes('generateContent'))
-    .map((m) => ({ id: String(m.name).replace(/^models\//, ''), label: m.displayName || String(m.name).replace(/^models\//, '') }))
-    .filter((m) => /^gemini-/i.test(m.id)));
+  return rankModels((data?.models ?? []).filter((m) => /^gemini-/i.test(String(m?.id ?? ''))).map((m) => ({ id: String(m.id), label: m.label || String(m.id) })));
 }
 
 const versionOf = (id) => Number((id.match(/^gemini-(\d+(?:\.\d+)?)/i) ?? [])[1] ?? 0);

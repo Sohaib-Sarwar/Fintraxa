@@ -6,7 +6,7 @@ import {
 } from '@mui/material';
 import {
   Home, LayoutDashboard, CandlestickChart, PieChart, Plus,
-  ReceiptText, TrendingUp, Compass, Wallet, FlaskConical, Wrench, FileUp, HandCoins, Radar,
+  ReceiptText, TrendingUp, Compass, Wallet, FlaskConical, Wrench, FileUp, HandCoins, Radar, Sparkles,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useQueryClient } from '@tanstack/react-query';
@@ -87,6 +87,16 @@ const sections = [
       { label: 'Tools', path: '/stocks/tools', icon: pageIcon(Wrench) },
     ],
   },
+  {
+    id: 'ai',
+    label: 'AI',
+    navLabel: 'AI Copilot',
+    icon: icon(Sparkles),
+    basePath: '/ai',
+    pages: [
+      { label: 'Copilot', path: '/ai', icon: pageIcon(Sparkles) },
+    ],
+  },
 ];
 
 /** The active highlight glides between items (shared layout), like the sidebar labels slide in. */
@@ -151,10 +161,12 @@ export default function AppLayout() {
     if (path.startsWith('/home')) return 'home';
     if (path.startsWith('/stocks')) return 'stocks';
     if (path.startsWith('/funds')) return 'funds';
+    if (path.startsWith('/ai')) return 'ai';
     return 'finance';
   }, [location.pathname]);
 
   const isHomeSection = activeSection === 'home';
+  const noSidebar = isHomeSection || activeSection === 'ai'; // one-page sections: no section sidebar
   const currentSection = sections.find((s) => s.id === activeSection);
 
   /* Mobile tab index */
@@ -329,7 +341,7 @@ export default function AppLayout() {
           </Box>
 
           {/* ─── Floating Sidebar (hidden on Home) ─── */}
-          {!isHomeSection && (
+          {!noSidebar && (
             <Box
               component="nav"
               aria-label={`${currentSection?.label} pages`}
@@ -509,7 +521,7 @@ export default function AppLayout() {
       {/* ─── Main Content ─── */}
       <Box sx={{
         flex: 1,
-        ml: isMobile ? 0 : (isHomeSection ? 0 : `${SIDEBAR_COLLAPSED + 40}px`),
+        ml: isMobile ? 0 : (noSidebar ? 0 : `${SIDEBAR_COLLAPSED + 40}px`),
         mt: isMobile ? 'calc(env(safe-area-inset-top, 0px) + 52px)' : '88px',
         display: 'flex', flexDirection: 'column', minHeight: 0,
       }}>

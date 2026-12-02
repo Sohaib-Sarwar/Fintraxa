@@ -1,8 +1,8 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Typography, InputBase, ButtonBase, Skeleton, useMediaQuery, useTheme } from '@mui/material';
-import { SearchRounded, AddRounded, ExpandMoreRounded, NorthEastRounded, SouthWestRounded } from '@mui/icons-material';
+import { SearchRounded, AddRounded, ExpandMoreRounded, NorthEastRounded, SouthWestRounded, DocumentScannerRounded } from '@mui/icons-material';
 import { useMutation } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import Decimal from 'decimal.js';
 import { supabase } from '../../lib/supabase';
 import { savingsTax } from '../../lib/finance/passive';
@@ -19,6 +19,7 @@ import TypeSwitch from './TypeSwitch';
 import BankLogo from '../../components/BankLogo';
 import CategoryBadge from './CategoryBadge';
 import SavingsAccountsDialog from './SavingsAccountsDialog';
+import ScanDialog from '../ai/ScanDialog';
 
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const today = () => iso(new Date());
@@ -37,6 +38,7 @@ export default function AddTransaction() {
   const mode = useTheme().palette.mode;
   const isMobile = useMediaQuery('(max-width:900px)');
   const navigate = useNavigate();
+  const location = useLocation();
   const user = useAuthStore((s) => s.user);
   const showSnackbar = useAppStore((s) => s.showSnackbar);
   const refresh = useFinanceRefresh();
@@ -57,6 +59,7 @@ export default function AddTransaction() {
   const [rateOverride, setRate] = useState(null);
   const [accountPick, setAccount] = useState(null);
   const [addingAccount, setAddingAccount] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
 
   const income = type === 'credit';
   const expenseInk = mode === 'dark' ? '#f87171' : '#b42318'; // a deep, formal red for money going out
@@ -121,6 +124,23 @@ export default function AddTransaction() {
     onError: dbErrorHandler(showSnackbar, 'Could not save'),
   });
   const submit = () => { if (ready && !save.isPending) save.mutate(); };
+
+  // A scanned receipt / bill (AI, ai/ScanDialog): fills the form; nothing is saved until the user presses Save.
+  const applyScan = (d) => {
+    const ty = d.direction === 'income' ? 'credit' : 'debit';
+    const cat = d.category ? categories.find((c) => categoryMatches(c, ty) && c.name.toLowerCase() === d.category.toLowerCase()) : null;
+    setType(ty); setCategoryId(cat?.id ?? ''); setPicking(!cat); setShowAll(false); setFind(''); setRate(null); setAccount(null);
+    setAmount(cleanAmount(String(d.amount)));
+    if (d.date) setDate(d.date);
+    setNotes(String(d.note || d.merchant || '').slice(0, 200));
+  };
+  // Arrived from the AI page's scanner: apply once the categories are loaded (during render, guarded), then clear
+  // the history entry so a reload does not fill the form again.
+  const [pendingScan, setPendingScan] = useState(() => location.state?.scan ?? null);
+  if (pendingScan && !isLoading) { setPendingScan(null); applyScan(pendingScan); }
+  useEffect(() => {
+    if (location.state?.scan) navigate('.', { replace: true, state: null });
+  }, [location.state, navigate]);
 
   const onAmount = (e) => {
     const el = e.target;
@@ -306,11 +326,17 @@ export default function AddTransaction() {
   return (
     <Box sx={{ pb: isMobile ? 2 : 0 }}>
       <PageHeader title="Add transaction" filter={false} sub={false}
-        actions={<ButtonBase onClick={() => navigate('/transactions')} sx={{ height: 34, px: 1.75, borderRadius: 999, border: `1px solid ${t.border}`, fontSize: '0.76rem', fontWeight: 650, fontFamily: 'inherit' }}>All transactions</ButtonBase>} />
+        actions={<>
+          <ButtonBase onClick={() => setScanOpen(true)} sx={{ height: 34, px: 1.5, gap: 0.6, borderRadius: 999, border: `1px solid ${t.border}`, fontSize: '0.76rem', fontWeight: 650, fontFamily: 'inherit' }}>
+            <DocumentScannerRounded sx={{ fontSize: 16 }} />Scan receipt
+          </ButtonBase>
+          <ButtonBase onClick={() => navigate('/transactions')} sx={{ height: 34, px: 1.75, borderRadius: 999, border: `1px solid ${t.border}`, fontSize: '0.76rem', fontWeight: 650, fontFamily: 'inherit' }}>All transactions</ButtonBase>
+        </>} />
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 7fr) minmax(0, 5fr)' }, gap: 2, alignItems: 'start' }}>
         {left}
         <Box sx={{ position: isMobile ? 'static' : 'sticky', top: 96 }}>{receipt}</Box>
       </Box>
+      <ScanDialog open={scanOpen} onClose={() => setScanOpen(false)} onUse={applyScan} />
       {addingAccount && <SavingsAccountsDialog open startNew onClose={() => setAddingAccount(false)} onCreated={(a) => { setAccount(a.id); setRate(null); }} />}
     </Box>
   );
