@@ -2,8 +2,7 @@ import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'r
 import { Box } from '@mui/material';
 import { animate, motion, useInView, useReducedMotion, useScroll, useTransform } from 'framer-motion';
 import {
-  ArrowRight, ArrowUpRight, Ban, Calculator, CalendarRange, CandlestickChart, ChartLine, ChartPie, Check, Coins, FileSpreadsheet,
-  FileText, KeyRound, Landmark, Layers, Lock, MessageSquareText, Play, Receipt, ScanLine, ShieldCheck, ShoppingCart, Sparkles,
+  ArrowRight, ArrowUpRight, Ban, Calculator, CandlestickChart, ChartPie, Check, Coins, KeyRound, Lock, MessageSquareText, Play, ScanLine, ShieldCheck, ShoppingCart, Sparkles,
 } from 'lucide-react';
 import { Cta, Eyebrow, Rise, Section, SectionHead } from './parts';
 import { T, ACCENT, EASE, GLASS, MAX_W, GUTTER, FONT_DISPLAY, FONT_NUM, FONT_TEXT, MARKET_URL, headingInk, authLink } from './kit';
@@ -12,22 +11,27 @@ const MONO = "'SFMono-Regular', 'JetBrains Mono', Consolas, 'Liberation Mono', m
 
 /* ────────────────────────── marquee ────────────────────────── */
 
-const SOURCES = [
-  [CandlestickChart, 'PSX closing prices'], [ChartPie, 'MUFAP fund NAVs'], [ChartLine, 'KSE-100 benchmark'],
-  [FileText, 'AKD and KTrade confirmations'], [Receipt, 'CDC dividend reports'], [FileSpreadsheet, 'AMC fund statements'],
-  [Landmark, 'NCCPL-style CGT'], [ScanLine, 'Receipts and bank alerts'], [Layers, 'FIFO lots'], [CalendarRange, 'Tax year 1 Jul – 30 Jun'],
+/** Market bodies, brokers and fund managers (PNG logos in public/landing/logos; logos belong to their owners). */
+const BRANDS = [
+  ['psx', 'PSX'], ['nccpl', 'NCCPL'], ['akd', 'AKD Securities'], ['ktrade', 'KTrade'], ['topline', 'Topline Securities'],
+  ['foundation', 'Foundation Securities'], ['intermarket', 'Intermarket Securities'], ['next', 'Next Capital'],
+  ['meezan', 'Al Meezan'], ['ubl', 'UBL Funds'], ['mcb', 'MCB Funds'], ['nbp', 'NBP Funds'], ['atlas', 'Atlas Funds'],
+  ['hbl-am', 'HBL Asset Management'], ['abl', 'ABL Funds'], ['alfalah-am', 'Alfalah Investments'], ['faysal', 'Faysal Funds'],
+  ['lakson', 'Lakson Investments'], ['awt', 'AWT Investments'], ['alhabib', 'AlHabib Funds'], ['786', '786 Investments'], ['mahaana', 'Mahaana'],
 ];
 
-/** A slow, endless strip of what Fintraxa reads. Pauses on hover; static with reduced motion. */
+/** A slow, endless strip of logos: Pakistan's market bodies, brokers and fund managers. Pauses on hover; static with reduced motion. */
 export function Marquee() {
-  const row = (copy) => SOURCES.map(([Icon, label]) => (
-    <Box key={`${copy}-${label}`} component="li" aria-hidden={copy ? true : undefined}
-      sx={{ display: 'inline-flex', alignItems: 'center', gap: 1.25, px: { xs: 2.5, md: 3.5 }, color: T.ink2, fontFamily: FONT_TEXT, fontSize: { xs: '0.9rem', md: '1rem' }, whiteSpace: 'nowrap', transition: 'color .3s', '&:hover': { color: T.ink } }}>
-      <Icon size={17} strokeWidth={1.8} style={{ opacity: 0.8 }} />{label}
+  const row = (copy) => BRANDS.map(([key, name]) => (
+    <Box key={`${copy}-${key}`} component="li" aria-hidden={copy ? true : undefined}
+      sx={{ display: 'inline-flex', alignItems: 'center', gap: 1.25, px: { xs: 1.75, md: 2.5 }, color: T.ink2, fontFamily: FONT_TEXT, fontSize: { xs: '0.82rem', md: '0.9rem' }, fontWeight: 600, whiteSpace: 'nowrap', transition: 'color .3s', '&:hover': { color: T.ink } }}>
+      <Box component="img" src={`/landing/logos/${key}.png`} alt={copy ? '' : name} width={40} height={40} loading="lazy"
+        sx={{ width: { xs: 34, md: 40 }, height: { xs: 34, md: 40 }, borderRadius: '11px', bgcolor: '#fff', objectFit: 'contain', display: 'block', boxShadow: '0 0 0 1px rgba(255,255,255,0.08)' }} />
+      {name}
     </Box>
   ));
   return (
-    <Box component="section" aria-label="What Fintraxa reads" sx={{ py: { xs: 5, md: 7 }, borderTop: `1px solid ${T.border}`, borderBottom: `1px solid ${T.border}` }}>
+    <Box component="section" aria-label="Market bodies, brokers and fund managers" sx={{ py: { xs: 5, md: 7 }, borderTop: `1px solid ${T.border}`, borderBottom: `1px solid ${T.border}` }}>
       <Box sx={{ textAlign: 'center', mb: { xs: 2.5, md: 3.5 }, color: T.muted, fontFamily: FONT_TEXT, fontSize: '0.8rem', letterSpacing: '0.12em', textTransform: 'uppercase', fontWeight: 600 }}>
         Built on Pakistan&apos;s market data
       </Box>
@@ -37,13 +41,16 @@ export function Marquee() {
         '&:hover ul': { animationPlayState: 'paused' },
       }}>
         <Box component="ul" sx={{
-          m: 0, p: 0, listStyle: 'none', display: 'flex', width: 'max-content',
-          animation: 'lpMarquee 70s linear infinite',
+          m: 0, p: 0, listStyle: 'none', display: 'flex', alignItems: 'center', width: 'max-content',
+          animation: 'lpMarquee 80s linear infinite',
           '@keyframes lpMarquee': { from: { transform: 'translateX(0)' }, to: { transform: 'translateX(-50%)' } },
           '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
         }}>
           {row(0)}{row(1)}
         </Box>
+      </Box>
+      <Box sx={{ textAlign: 'center', mt: { xs: 2.5, md: 3 }, color: T.muted, fontFamily: FONT_TEXT, fontSize: '0.72rem' }}>
+        Every MUFAP fund and every PSX-listed share, from any broker. Logos belong to their owners; Fintraxa is not affiliated with them.
       </Box>
     </Box>
   );
