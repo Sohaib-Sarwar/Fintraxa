@@ -49,6 +49,53 @@ export function Marquee() {
   );
 }
 
+/* ────────────────────────── logo cloud ────────────────────────── */
+
+/** Exchanges, brokers and fund managers whose statements and data Fintraxa reads (logos belong to their owners). */
+const LOGOS = [
+  { src: '/psx.png', name: 'Pakistan Stock Exchange', short: 'PSX' },
+  { src: '/broker-logos/akd.webp', name: 'AKD Securities', short: 'AKD' },
+  { src: '/broker-logos/ktrade.webp', name: 'KTrade', short: 'KTrade' },
+  { src: '/amc-logos/meezan.webp', name: 'Al Meezan Investments', short: 'Al Meezan' },
+  { src: '/amc-logos/ubl.webp', name: 'UBL Funds', short: 'UBL Funds' },
+  { src: '/amc-logos/mcb.webp', name: 'MCB Funds', short: 'MCB Funds' },
+  { src: '/amc-logos/nbp.webp', name: 'NBP Funds', short: 'NBP Funds' },
+  { src: '/amc-logos/atlas.webp', name: 'Atlas Asset Management', short: 'Atlas' },
+];
+
+/** Floating logo tiles: each bobs on its own slow rhythm; they rise in as the section scrolls into view. */
+export function LogoCloud() {
+  const reduce = useReducedMotion();
+  return (
+    <Section id="works-with" sx={{ py: { xs: 7, md: 10 } }}>
+      <SectionHead eyebrow="Works with" color={ACCENT.teal} title="Your broker, your funds, one place." sub="Reads trade confirmations, fund statements and market data from the names you already use." />
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: { xs: 2, md: 3 }, mt: { xs: 4, md: 6 }, maxWidth: 920, mx: 'auto' }}>
+        {LOGOS.map((l, i) => (
+          <Rise key={l.src} delay={0.05 * i} y={30}>
+            <motion.div
+              animate={reduce ? undefined : { y: [0, -9, 0] }}
+              transition={reduce ? undefined : { duration: 4.2 + (i % 4) * 0.6, repeat: Infinity, ease: 'easeInOut', delay: (i % 3) * 0.5 }}
+              style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+              <Box sx={{
+                width: { xs: 72, md: 92 }, height: { xs: 72, md: 92 }, borderRadius: { xs: '20px', md: '24px' }, bgcolor: '#fff',
+                display: 'grid', placeItems: 'center', p: { xs: 1.25, md: 1.75 },
+                boxShadow: '0 18px 40px -18px rgba(0,0,0,0.9), 0 0 0 1px rgba(255,255,255,0.08)',
+                transition: 'transform .35s cubic-bezier(.22,1,.36,1)', '&:hover': { transform: 'translateY(-4px) scale(1.04)' },
+              }}>
+                <Box component="img" src={l.src} alt={l.name} loading="lazy" sx={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
+              </Box>
+              <Box component="span" sx={{ fontFamily: FONT_TEXT, fontSize: { xs: '0.7rem', md: '0.78rem' }, color: T.ink2, fontWeight: 600, whiteSpace: 'nowrap' }}>{l.short}</Box>
+            </motion.div>
+          </Rise>
+        ))}
+      </Box>
+      <Box sx={{ textAlign: 'center', mt: { xs: 3.5, md: 5 }, fontFamily: FONT_TEXT, fontSize: '0.72rem', color: T.muted }}>
+        Logos belong to their owners. Fintraxa reads your own statements and public market data; it is not affiliated with these companies.
+      </Box>
+    </Section>
+  );
+}
+
 /* ────────────────────────── demo video ────────────────────────── */
 
 /** The narrated demo. `ref.play()` (the hero's Watch demo) starts it. Scales up slightly as it scrolls in. */
