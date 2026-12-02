@@ -3,7 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <!-- Phones get the mobile app at /m (owner, 2026-11-15). Desktop, /auth e-mail links and ?desktop=1 stay here. -->
+    <!-- Phones get the mobile app at /m (owner, 2026-11-15). Desktop, /auth e-mail links and ?desktop=1 stay here,
+         and so does a signed-out visitor at "/" (the landing page, 2026-12-02); with a saved session (web or /m) a
+         phone still opens /m. -->
     <script>
       (function () {
         try {
@@ -12,7 +14,11 @@
           if (q.get('desktop') === '0') localStorage.removeItem('fx-view');
           // The physical screen, not the layout width (which is 980 px until the viewport tag applies).
           var phone = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 600;
-          if (phone && localStorage.getItem('fx-view') !== 'desktop' && !/^\/(auth|m)(\/|$)/.test(location.pathname)) {
+          // A saved session: the web's `sb-…-auth-token`, or the phone app's (same name behind its own prefix).
+          var session = false;
+          for (var i = 0; i < localStorage.length; i++) { if (/sb-.+-auth-token$/.test(localStorage.key(i) || '')) { session = true; break; } }
+          var landing = location.pathname === '/' && !session;
+          if (phone && !landing && localStorage.getItem('fx-view') !== 'desktop' && !/^\/(auth|m)(\/|$)/.test(location.pathname)) {
             // Hide this page at once so its gold loader never flashes while /m opens.
             document.documentElement.style.cssText = 'background:#000';
             var hide = document.createElement('style');
@@ -56,12 +62,6 @@
     <!-- Fonts are bundled (@fontsource-variable, imported in src/main.jsx) and served
          from this origin. Google Fonts was blocked in production by the CSP
          (style-src/font-src 'self'), so text fell back to each OS's system font. -->
-
-    <!-- The login plate is the largest paint on the first screen an unknown
-         visitor sees, so it is fetched alongside the bundle rather than after
-         it. 19 kB / 14 kB; the matching one only. -->
-    <link rel="preload" as="image" href="/login-bg.webp" type="image/webp" media="(min-width: 901px)" />
-    <link rel="preload" as="image" href="/login-bg-mobile.webp" type="image/webp" media="(max-width: 900px)" />
 
     <title>Fintraxa</title>
   </head>

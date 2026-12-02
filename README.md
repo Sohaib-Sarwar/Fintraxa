@@ -77,17 +77,19 @@ those figures and explains them, and the server rejects any AI sentence that quo
 
 ## Demo clips
 
-| Ask Xyro about your money | AI review of your holdings |
+| Landing page (public, signed out) | Ask Xyro about your money |
 |---|---|
-| ![Xyro chat: a grounded Gemini answer, then an instant on-device answer](docs/demo/xyro-chat.gif) | ![AI review panel on the PSX portfolio](docs/demo/holdings-review.gif) |
-| **AI Copilot: one-screen portfolio overview** | **Ideas to research, screened from live data** |
-| ![AI Copilot tiles](docs/demo/ai-copilot.gif) | ![Ideas panel with P/E, yield and 1-year figures](docs/demo/ai-ideas.gif) |
-| **Dividend outlook** | **Scan a receipt into a transaction** |
-| ![Dividend outlook panel](docs/demo/dividend-outlook.gif) | ![Receipt scanning with Gemini vision](docs/demo/receipt-scan.gif) |
-| **No API key in the browser: daily allowance** | **PSX & MUFAP market data service** |
-| ![Settings: Xyro runs on the server key](docs/demo/no-api-key.gif) | ![Market data microservice dashboard](docs/demo/market-microservice.gif) |
+| ![Fintraxa landing page with scroll animations](docs/demo/landing.gif) | ![Xyro chat: a grounded Gemini answer and a follow-up](docs/demo/xyro-chat.gif) |
+| **AI review of your holdings** | **AI Copilot: one-screen portfolio overview** |
+| ![AI review panel on the PSX portfolio](docs/demo/holdings-review.gif) | ![AI Copilot tiles](docs/demo/ai-copilot.gif) |
+| **Ideas to research, screened from live data** | **Dividend outlook** |
+| ![Ideas panel with P/E, yield and 1-year figures](docs/demo/ai-ideas.gif) | ![Dividend outlook panel](docs/demo/dividend-outlook.gif) |
+| **Scan a receipt into a transaction** | **No API key in the browser: daily allowance** |
+| ![Receipt scanning with Gemini vision](docs/demo/receipt-scan.gif) | ![Settings: Xyro runs on the server key](docs/demo/no-api-key.gif) |
+| **PSX & MUFAP market data service** | **Phone app (Expo / React Native)** |
+| ![Market data microservice dashboard](docs/demo/market-microservice.gif) | Installs on iPhone and Android from [fintraxa.vercel.app/m](https://fintraxa.vercel.app/m); shown on the landing page. |
 
-<sub>The full narrated walkthrough (4 minutes, captions) is <a href="docs/demo/fintraxa-demo.mp4">docs/demo/fintraxa-demo.mp4</a>.</sub>
+<sub>The full narrated walkthrough (1920×1200, about 4 minutes, voice-over and captions) is <a href="docs/demo/fintraxa-demo.mp4">docs/demo/fintraxa-demo.mp4</a>.</sub>
 
 ---|---|
 | ![Xyro chat answering a diversification question](docs/demo/xyro-chat.gif) | ![AI review panel on the PSX portfolio](docs/demo/holdings-review.gif) |
@@ -248,7 +250,8 @@ flowchart LR
   savings accounts with withholding tax, receipts.
 - **Daily history:** server-side snapshots of every holding every day, so charts show what the portfolio was worth
   on any past date.
-- **Phone app:** Expo / React Native (dark, Android first) that runs the same calculation engines as the web;
+- **Landing page:** a public, animated landing page at `/` for signed-out visitors (product shots, the demo video, the phone app in iPhone frames), with separate `/login` and `/signup` routes.
+- **Phone app:** Expo / React Native (dark, Android first; installs on iPhone and Android from `/m`) that runs the same calculation engines as the web;
   encrypted on-device cache, biometric lock, a home-screen widget, over-the-air updates.
 
 ## Market data microservice

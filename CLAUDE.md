@@ -33,9 +33,10 @@ more than their own rows.
 Vite 7 + React 19 + MUI 7 + React Router 6 + TanStack Query 5 + Zustand +
 Recharts 3 + framer-motion, shipped as a PWA.
 
-**Not Next.js, deliberately.** Everything behind `/auth` is per-user data
+**Not Next.js, deliberately.** Everything behind `/login` is per-user data
 fetched from Supabase with the user's own JWT, so there is nothing for a server
-to render ahead of time; the public surface is one login screen. Next.js would
+to render ahead of time; the public surface is the landing page (`/`, client-rendered,
+not indexed) and the login / sign-up screens. Next.js would
 add a server runtime, break `vite-plugin-pwa`, and buy no first-paint win.
 Revisit only if public, indexable, content-driven pages are added.
 

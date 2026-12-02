@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import { Box, Button, Typography, Alert, CircularProgress, IconButton, InputBase, useMediaQuery } from '@mui/material';
-import { User, Eye, EyeOff, Mail, Download, Share, X, ArrowRight } from 'lucide-react';
+import { User, Eye, EyeOff, Mail, Download, Share, X, ArrowRight, ArrowLeft } from 'lucide-react';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useAuthStore, peekSignOutNotice, clearSignOutReason } from '../../store/authStore';
 
@@ -69,10 +70,21 @@ function Field({ icon, error, ...props }) {
   );
 }
 
-export default function AuthPage() {
+/**
+ * Sign in / sign up. `mode` comes from the route: `/login` ('signin') and `/signup` ('signup') keep the URL in
+ * step with the form (switching replaces the URL, and the page stays mounted so the slide still animates).
+ * `/auth` passes no mode and works as before (recovery and confirmation emails link there).
+ */
+export default function AuthPage({ mode }) {
   const reduce = useReducedMotion();
+  const navigate = useNavigate();
   const [bg] = useState(pickBackdrop); // chosen once per visit
-  const [isSignUp, setIsSignUp] = useState(false);
+  const [ownSignUp, setOwnSignUp] = useState(false);
+  const isSignUp = mode ? mode === 'signup' : ownSignUp;
+  const setIsSignUp = (up) => {
+    if (mode) navigate(up ? '/signup' : '/login', { replace: true });
+    else setOwnSignUp(up);
+  };
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -86,7 +98,7 @@ export default function AuthPage() {
   // { title, text, session? } shown as a glass notification; opens with why the user was signed out, if it wasn't
   // their choice (idle, 12-hour limit, ended on the server).
   const [success, setSuccess] = useState(() => peekSignOutNotice());
-  useEffect(() => { clearSignOutReason(); }, []);
+  useEffect(() => { clearSignOutReason(); useAuthStore.getState().clearSignedOut(); }, []);
   // The browser's install offer, caught at page load (lib/installPrompt.js).
   const deferredPrompt = useSyncExternalStore(onInstallEvent, getInstallEvent, () => null);
   const [installDismissed, setInstallDismissed] = useState(false);
@@ -164,6 +176,19 @@ export default function AuthPage() {
     setPassword(''); setShowPw(false); setConfirmPassword(''); setShowConfirmPw(false);
   };
   const clearField = (k) => setFieldErrors((prev) => (prev[k] ? { ...prev, [k]: '' } : prev));
+
+  /* /login and /signup: a way back to the landing page. */
+  const home = mode ? (
+    <Box component={RouterLink} to="/" aria-label="Back to the Fintraxa home page" sx={{
+      position: 'fixed', zIndex: 40, top: 'calc(env(safe-area-inset-top, 0px) + 16px)', left: 16, height: 38, pl: 1.25, pr: 1.75,
+      display: 'inline-flex', alignItems: 'center', gap: 0.75, borderRadius: '999px', textDecoration: 'none', color: '#fff',
+      fontSize: '0.82rem', fontWeight: 600, bgcolor: 'rgba(4,8,6,0.45)', border: '1px solid rgba(255,255,255,0.14)',
+      backdropFilter: 'blur(14px) saturate(140%)', WebkitBackdropFilter: 'blur(14px) saturate(140%)',
+      transition: 'background-color .25s ease', '&:hover': { bgcolor: 'rgba(4,8,6,0.7)' }, '&:focus-visible': { outline: '2px solid #fff', outlineOffset: 2 },
+    }}>
+      <ArrowLeft size={15} /> Home
+    </Box>
+  ) : null;
 
   const notices = (
     <Box role="status" aria-live="polite">
@@ -254,7 +279,8 @@ export default function AuthPage() {
   if (isMobile) {
     const h = headline(isSignUp);
     return (
-      <Box component="main" sx={{ ...backdrop, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2, px: 2, py: 4 }}>
+      <Box component="main" sx={{ ...backdrop, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2, px: 2, py: 4, ...(mode ? { pt: 9 } : null) }}>
+        {home}
         <GlassNotice notice={success} onClose={() => setSuccess(null)} />
         <Mark size={84} />
         <Box sx={{ ...glass, width: '100%', maxWidth: 400, borderRadius: '18px', px: 3, py: 3.25, overflow: 'hidden' }}>
@@ -307,6 +333,7 @@ export default function AuthPage() {
   });
   return (
     <Box component="main" sx={{ ...backdrop, display: 'grid', placeItems: 'center', p: 4 }}>
+      {home}
       <GlassNotice notice={success} onClose={() => setSuccess(null)} />
       <Box component={motion.div} initial={reduce ? false : { opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: EASE }}
         sx={{ ...glass, position: 'relative', width: 'min(960px, 100%)', height: 'min(600px, calc(100dvh - 64px))', minHeight: 540, borderRadius: '14px', overflow: 'hidden', boxShadow: '0 40px 100px -30px rgba(0,0,0,0.85)' }}>
