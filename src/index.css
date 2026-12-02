@@ -94,11 +94,10 @@ body {
   font-feature-settings: 'tnum';
 }
 
-/* Scrollbar */
-::-webkit-scrollbar { width: 5px; height: 5px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: #ccc; border-radius: 10px; }
-::-webkit-scrollbar-thumb:hover { background: #aaa; }
+/* Scrollbars: hidden everywhere; scrolling still works with the wheel, keys and touch (owner, 2026-12-02). */
+html, body { scrollbar-width: none; -ms-overflow-style: none; }
+* { scrollbar-width: none; }
+::-webkit-scrollbar { width: 0; height: 0; display: none; }
 
 @media (prefers-color-scheme: dark) {
   ::-webkit-scrollbar-thumb { background: #333; }

@@ -125,6 +125,7 @@ export async function generate({ key, models, request, fetchImpl = globalThis.fe
     }
     const body = await res.json().catch(() => ({}));
     if (res.ok) return { json: body, model };
+    console.warn(`gemini ${model} ${res.status}: ${String(body?.error?.message ?? '').slice(0, 200)}`);
     last = { status: res.status, body };
     if (![404, 429, 500, 502, 503, 504].includes(res.status)) break;
   }
@@ -176,7 +177,9 @@ const SHARED_RULES = [
   'Rules:',
   '- Use only FACTS. Quote figures exactly as written there (amounts as "Rs 1,234,567", percentages as given). Never calculate, round differently, estimate or invent a number; if a point needs a number that is not in FACTS, make the point without it.',
   '- Name holdings by their symbol or fund name from FACTS only.',
-  '- Plain, specific, calm language. No hype, no emoji, no exclamation marks. Each detail 1-2 sentences.',
+  '- A minus sign in FACTS marks a loss. When you call something a loss, drop the minus (write "a loss of Rs 14,755", never "a loss of -Rs 14,755").',
+  '- Be concrete: write the figure itself ("a P/E of 7.29", "a dividend yield of 9.23%", "58.2% of the portfolio"), never vague words like "its percentage" or "the billion figure".',
+  '- Plain, specific, calm language. No hype, no emoji, no exclamation marks. Each detail 1-2 sentences. Short company names (Meezan Bank, not Meezan Bank Limited).',
   '- tone: good = working well; watch = worth keeping an eye on; risk = a real concentration or loss risk; idea = something to research.',
   '- Educational only, not personalised investment advice: say "consider", "worth researching", never "buy" or "sell".',
 ];
@@ -193,8 +196,8 @@ const TOPIC_RULES = {
   ],
   opportunities: [
     'Task: suggest 3-5 ideas worth researching that would make this portfolio better diversified.',
-    'Pick only from FACTS.candidates (shares) and FACTS.fundCandidates (funds). They were screened by the app: KSE-100 members with a P/E and dividend yield in range and enough trading volume, in sectors the user does not hold; funds in categories the user does not hold, by 1-year return.',
-    'For each idea say why it could fit this portfolio (the gap it fills) and one risk or thing to check. Put the symbol in symbols. tone is always "idea".',
+    'Pick only from FACTS.candidates (shares) and FACTS.fundCandidates (funds). They were screened by the app: KSE-100 members with a P/E of at most 15 and a dividend yield of 4% to 20% and enough trading volume, in sectors the user does not hold; funds in categories the user does not hold, by 1-year return.',
+    'For each idea: the title is the symbol and short name (e.g. "FFC: Fauji Fertilizer"); the detail says which gap it fills (a sector or asset class the user does not hold), quotes its P/E, dividend yield and 1-year change from FACTS, and names one thing to check. Put the symbol in symbols. tone is always "idea". ask is a short question about the user’s own portfolio.',
   ],
 };
 
@@ -347,6 +350,7 @@ const SCAN_SCHEMA = {
     amount: { type: 'NUMBER', nullable: true },
     currency: { type: 'STRING', nullable: true },
     date: { type: 'STRING', nullable: true, description: 'YYYY-MM-DD' },
+    date_text: { type: 'STRING', nullable: true, description: 'The transaction date exactly as printed' },
     merchant: { type: 'STRING', nullable: true },
     category: { type: 'STRING', nullable: true },
     note: { type: 'STRING', nullable: true },
@@ -370,7 +374,7 @@ export function prepareScan(body, preferred, today = todayPkt()) {
     'Copy only what it prints. readable = false if it is not a financial document or the total cannot be read.',
     'direction: expense for money paid out, income for money received (salary credit, transfer in, refund).',
     'amount: the final total actually paid or received (after tax and discounts), as a plain number. currency as printed (PKR if Rs).',
-    'date: the transaction date as YYYY-MM-DD (day-first dates are usual in Pakistan), null if not printed.',
+    'date_text: the transaction date exactly as printed (e.g. "01/12/2026"). date: the same as YYYY-MM-DD; dates in Pakistan are written day/month/year, so 01/12/2026 is 2026-12-01. null if not printed.',
     'merchant: the shop, biller or sender name. note: a short description, e.g. "Groceries at Imtiaz" or "K-Electric bill, Nov".',
     `category: the best match from this list for an expense: ${categories.expense.join(' | ') || '(none)'}; for income: ${categories.income.join(' | ') || '(none)'}. null if none fits.`,
     'items: up to 8 line items with their amounts, if listed. confidence: 0 to 1, how sure you are of amount and date.',
@@ -385,13 +389,37 @@ export function prepareScan(body, preferred, today = todayPkt()) {
   };
 }
 
+const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+/**
+ * A printed date → YYYY-MM-DD, read the way Pakistani documents write it: day first ("01/12/2026" = 1 December),
+ * or with a month name ("1 Dec 2026", "Dec 1, 2026"). null when it cannot be read; the model's own date is then used.
+ */
+export function printedDate(text) {
+  const t = String(text ?? '').trim().toLowerCase();
+  const iso = (y, m, d) => {
+    const yy = y < 100 ? 2000 + y : y;
+    const dt = new Date(Date.UTC(yy, m - 1, d));
+    return dt.getUTCFullYear() === yy && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d ? dt.toISOString().slice(0, 10) : null;
+  };
+  let m = t.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  if (m) return iso(+m[1], +m[2], +m[3]);
+  m = t.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/);
+  if (m) return iso(+m[3], +m[2], +m[1]);
+  m = t.match(/^(\d{1,2})(?:st|nd|rd|th)?[\s-]+([a-z]{3})[a-z]*[,\s-]+(\d{2,4})$/);
+  if (m && MONTHS[m[2]]) return iso(+m[3], MONTHS[m[2]], +m[1]);
+  m = t.match(/^([a-z]{3})[a-z]*[\s-]+(\d{1,2})(?:st|nd|rd|th)?,?[\s-]+(\d{2,4})$/);
+  if (m && MONTHS[m[1]]) return iso(+m[3], MONTHS[m[1]], +m[2]);
+  return null;
+}
+
 /** The model's reading → a draft the app can prefill, or { readable: false }. */
 export function checkScan(raw, categories, today = todayPkt()) {
   if (!raw || raw.readable === false) return { readable: false };
   const amount = Number(raw.amount);
   if (!Number.isFinite(amount) || amount <= 0 || amount > 1e9) return { readable: false };
   const direction = raw.direction === 'income' ? 'income' : 'expense';
-  let date = ISO.test(String(raw.date ?? '')) ? raw.date : null;
+  // The printed text wins over the model's conversion (models read 01/12 as 12 January).
+  let date = printedDate(raw.date_text) ?? (ISO.test(String(raw.date ?? '')) ? raw.date : null);
   if (date && (dayDiff(date, today) > 1 || dayDiff(date, today) < -400)) date = null;
   const names = direction === 'income' ? categories.income : categories.expense;
   const category = names.find((n) => n.toLowerCase() === String(raw.category ?? '').trim().toLowerCase()) ?? null;

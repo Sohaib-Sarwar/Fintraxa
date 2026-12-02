@@ -176,8 +176,8 @@ export function dividendFacts({ today, upcoming = [], received = [], stocks = []
 }
 
 /**
- * Shares worth researching: KSE-100 members, not ETFs or debt, P/E above 0 and at most 15, dividend yield at least
- * 4%, 30-day average volume at least 100,000, not held, in a sector the user does not hold. Highest yield first,
+ * Shares worth researching: KSE-100 members, not ETFs or debt, P/E above 0 and at most 15, dividend yield 4% to 20%
+ * (above 20% is usually a one-off special dividend), 30-day average volume at least 100,000, not held, in a sector the user does not hold. Highest yield first,
  * then lowest P/E; at most two per sector.
  */
 export function screenShares(board, { heldSymbols = new Set(), heldSectors = new Set(), limit = 8 } = {}) {
@@ -185,7 +185,7 @@ export function screenShares(board, { heldSymbols = new Set(), heldSectors = new
   const out = [];
   const rows = [...board.values()]
     .filter((s) => (s.indices ?? []).includes('KSE100') && !s.is_etf && !s.is_debt && s.has_quote !== false)
-    .filter((s) => num(s.pe_ratio) > 0 && num(s.pe_ratio) <= 15 && num(s.dividend_yield) >= 4 && num(s.volume_30d_avg) >= 100_000)
+    .filter((s) => num(s.pe_ratio) > 0 && num(s.pe_ratio) <= 15 && num(s.dividend_yield) >= 4 && num(s.dividend_yield) <= 20 && num(s.volume_30d_avg) >= 100_000)
     .filter((s) => !heldSymbols.has(String(s.symbol).toUpperCase()) && !heldSectors.has(title(s.sector)))
     .sort((a, b) => num(b.dividend_yield) - num(a.dividend_yield) || num(a.pe_ratio) - num(b.pe_ratio));
   for (const s of rows) {

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   prepareChat, publicError, CHAT_POLICY, modelChain, MODELS, prepareInsights, checkInsights, ungrounded, numbersOf,
-  prepareNews, checkNews, prepareScan, checkScan, generate, chatModels, HttpError, LIMITS,
+  prepareNews, checkNews, prepareScan, checkScan, generate, chatModels, HttpError, LIMITS, printedDate,
 } from '../../supabase/functions/xyro/handler.js';
 
 const chatBody = (over = {}) => ({
@@ -125,6 +125,13 @@ test('scan: file type and size checked; the reading is validated against the use
   assert.equal(checkScan({ readable: true, direction: 'expense', amount: 10, date: '2027-05-01', category: 'Salary' }, cats, '2026-12-02').date, null);
   assert.equal(checkScan({ readable: true, direction: 'expense', amount: 10, category: 'Salary' }, cats, '2026-12-02').category, null);
   assert.equal(checkScan({ readable: true, amount: -5 }, cats).readable, false);
+  // Pakistani receipts print day first: the printed text wins over the model's month-first reading.
+  assert.equal(checkScan({ readable: true, direction: 'expense', amount: 10, date: '2026-01-12', date_text: '01/12/2026' }, cats, '2026-12-02').date, '2026-12-01');
+  assert.equal(printedDate('1 Dec 2026'), '2026-12-01');
+  assert.equal(printedDate('Dec 1, 2026'), '2026-12-01');
+  assert.equal(printedDate('2026-12-01'), '2026-12-01');
+  assert.equal(printedDate('31/02/2026'), null);
+  assert.equal(printedDate('12-01-26'), '2026-01-12');
   assert.equal(checkScan({ readable: false }, cats).readable, false);
 });
 

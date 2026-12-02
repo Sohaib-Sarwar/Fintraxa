@@ -97,8 +97,12 @@ export function InsightList({ data, dense = false, limit }) {
                     <Box key={s} component="span" sx={{ height: 22, px: 0.9, display: 'inline-flex', alignItems: 'center', borderRadius: 999, border: `1px solid ${t.border}`, fontSize: '0.68rem', fontWeight: 650, color: t.ink2 }}>{s}</Box>
                   ))}
                   {it.ask && (
-                    <ButtonBase onClick={() => askXyro(it.ask)} sx={{ height: 22, px: 0.5, gap: 0.35, borderRadius: 1, fontSize: '0.7rem', fontWeight: 600, color: t.ink2, fontFamily: 'inherit', '&:hover': { color: t.ink } }}>
-                      Ask Xyro: {it.ask}<NorthEastRounded sx={{ fontSize: 13 }} />
+                    <ButtonBase onClick={() => askXyro(it.ask)} aria-label={`Ask Xyro: ${it.ask}`} sx={{
+                      minHeight: 22, px: 0.5, py: 0.25, borderRadius: 1, justifyContent: 'flex-start', textAlign: 'left', display: 'inline-block',
+                      fontSize: '0.7rem', fontWeight: 600, lineHeight: 1.45, color: t.ink2, fontFamily: 'inherit', '&:hover': { color: t.ink },
+                    }}>
+                      <Box component="span" sx={{ color: t.ink }}>Ask Xyro</Box> · {it.ask}
+                      <NorthEastRounded sx={{ fontSize: 12, ml: 0.4, verticalAlign: '-2px' }} />
                     </ButtonBase>
                   )}
                 </Box>

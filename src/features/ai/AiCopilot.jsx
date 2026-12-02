@@ -191,7 +191,7 @@ function IdeasCard({ facts, query }) {
       )}
       <AiFootnote>
         Screened by Fintraxa from today’s PSX and MUFAP data: KSE-100 shares in sectors you don’t hold, P/E up to 15, dividend
-        yield 4% or more, actively traded; funds in asset classes you don’t hold. Ideas to research, not recommendations.
+        yield 4% to 20%, actively traded; funds in asset classes you don’t hold. Ideas to research, not recommendations.
       </AiFootnote>
     </FxCard>
   );

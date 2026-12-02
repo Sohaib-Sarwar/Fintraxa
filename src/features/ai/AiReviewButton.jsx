@@ -29,7 +29,8 @@ export default function AiReviewButton({ topic = 'portfolio' }) {
       }}>
         <AutoAwesomeRounded sx={{ fontSize: 16 }} />{isMobile ? 'AI' : c.button}
       </ButtonBase>
-      <Drawer anchor={isMobile ? 'bottom' : 'right'} open={open} onClose={() => setOpen(false)}
+      {/* Above the floating top nav (1200–1300) and the Xyro orb (1300). */}
+      <Drawer anchor={isMobile ? 'bottom' : 'right'} open={open} onClose={() => setOpen(false)} sx={{ zIndex: 1350 }}
         slotProps={{ paper: { sx: {
           width: isMobile ? '100%' : 440, maxHeight: isMobile ? '88dvh' : '100%', bgcolor: t.surface, backgroundImage: 'none',
           borderLeft: isMobile ? 0 : `1px solid ${t.border}`, borderRadius: isMobile ? '22px 22px 0 0' : 0,

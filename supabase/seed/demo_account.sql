@@ -46,7 +46,9 @@ begin
     ('Investment - Mutual Funds', 'expense', 'AccountBalance', 'transfer', null), ('Investment - Stocks', 'expense', 'ShowChart', 'transfer', null)
   ) as c(name, type, icon, kind, rate)
   where not exists (select 1 from public.categories x where x.user_id = v_user and lower(x.name) = lower(c.name));
-  select jsonb_object_agg(name, id) into cat from public.categories where user_id = v_user;
+  -- One id per name (the app may have created its defaults at the same moment).
+  select jsonb_object_agg(name, id) into cat
+    from (select distinct on (lower(name)) name, id from public.categories where user_id = v_user order by lower(name), created_at) c;
 
   insert into public.savings_accounts (user_id, bank_symbol, bank_name, name, profit_rate, tax_rate)
   values (v_user, 'MEBL', 'Meezan Bank', 'Savings account', 9.5, 0.2) returning id into v_acct;
