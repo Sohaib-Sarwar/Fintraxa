@@ -12,7 +12,7 @@ import { supabase } from './supabase';
 export type RefreshEvent =
   | { type: 'holdings'; psx: string[]; funds: string[] }
   | { type: 'source'; source: string; status?: string; ok?: number; requested?: number; matched?: number; skipped?: string; managers?: { status?: string; error?: string }[] }
-  | { type: 'ai_start'; live?: boolean; psx: string[]; funds: string[] }
+  | { type: 'ai_start'; live?: boolean; usage?: { used: number; limit: number } | null; psx: string[]; funds: string[] }
   | { type: 'saving'; psx: number; funds: number }
   | { type: 'done'; run: { psx_updated?: number; mufap_updated?: number; finished_at?: string; duration_ms?: number; details?: unknown } }
   | { type: 'busy' | 'error'; message: string };
@@ -20,6 +20,28 @@ export type RefreshEvent =
 /** What to refresh: both / funds / PSX; `live` = read every held price from its official site, not only what is behind. */
 export type RefreshScope = 'all' | 'funds' | 'psx';
 export type RefreshOptions = { scope: RefreshScope; live: boolean };
+
+/** AI price reads a user gets per Pakistan day (refresh-prices AI_PRICE_LIMIT; counted in ai_usage, action 'prices'). */
+export const AI_PRICE_LIMIT = 20;
+const DAY = 86_400_000;
+const pktDay = (ms: number) => new Date(ms + 5 * 3_600_000).toISOString().slice(0, 10);
+/** Google's own daily quota restarts at midnight Pacific: 08:00 UTC (1 PM PKT) in winter. */
+const googleResetBefore = (ms: number) => { const d = new Date(ms); const r = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 8); return r > ms ? r - DAY : r; };
+
+export type AiPriceUsage = { used: number; limit: number; googleBusy: boolean };
+/** Today's AI price reads, and whether Google's own limit stopped the last one (since Google's reset). */
+export async function fetchAiPriceUsage(now = Date.now()): Promise<AiPriceUsage> {
+  const { data: { session } } = await supabase.auth.getSession();
+  const uid = session?.user.id;
+  if (!uid) return { used: 0, limit: AI_PRICE_LIMIT, googleBusy: false };
+  const [u, r] = await Promise.all([
+    supabase.from('ai_usage').select('calls').eq('user_id', uid).eq('day', pktDay(now)).eq('action', 'prices').maybeSingle(),
+    supabase.from('market_refresh_runs').select('google:details->ai->google').eq('user_id', uid).not('details->ai->groups', 'is', null)
+      .gte('requested_at', new Date(googleResetBefore(now)).toISOString()).order('requested_at', { ascending: false }).limit(1).maybeSingle(),
+  ]);
+  const google = (r.data as { google?: { limited?: boolean } | null } | null)?.google;
+  return { used: Number(u.data?.calls ?? 0), limit: AI_PRICE_LIMIT, googleBusy: !!google?.limited };
+}
 
 export async function refreshMyPrices(onEvent: (e: RefreshEvent) => void, signal?: AbortSignal, opts: RefreshOptions = { scope: 'all', live: false }): Promise<RefreshEvent | null> {
   const { data: { session } } = await supabase.auth.getSession();
@@ -51,7 +73,7 @@ export async function refreshMyPrices(onEvent: (e: RefreshEvent) => void, signal
 }
 
 export async function afterRefresh(qc: QueryClient) {
-  await Promise.all(['psx-closes', 'mf-ledger', 'psx', 'mufap', 'market'].map((k) => qc.invalidateQueries({ queryKey: [k] })));
+  await Promise.all(['psx-closes', 'mf-ledger', 'psx', 'mufap', 'market', 'ai-price-usage'].map((k) => qc.invalidateQueries({ queryKey: [k] })));
   // New prices were just saved: recompute today's snapshot now (not throttled).
   void requestSnapshotRun({ force: true });
 }
@@ -65,6 +87,7 @@ export function describe(e: RefreshEvent): string | null {
       if (e.source === 'psx') return `PSX: ${e.ok ?? 0} of ${n(e.requested ?? 0, 'price')} found`;
       if (e.source === 'ai') {
         if (e.skipped === 'cooldown') return 'Google AI was asked a few minutes ago';
+        if (e.skipped === 'daily_limit') return 'Today’s AI reads are used up';
         return e.status === 'unavailable' ? 'Google AI didn’t answer' : `Official pages via Google AI: ${e.matched ?? 0} of ${e.requested ?? 0} found`;
       }
       if (e.source === 'amc_ai') {

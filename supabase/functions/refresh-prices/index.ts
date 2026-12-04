@@ -65,7 +65,8 @@ async function mufapIndex() {
  */
 const GEMINI_KEY = Deno.env.get('GEMINI_API_KEY') ?? '';
 const GEMINI_MODEL = Deno.env.get('GEMINI_MODEL') ?? 'gemini-3.5-flash-lite';
-async function generate(prompt: string): Promise<string> {
+type GoogleFlags = { limited?: boolean; search?: boolean };
+async function generate(prompt: string, flags: GoogleFlags = {}): Promise<string> {
   let last: Error | null = null;
   // The lite model first; the full one when the lite one is overloaded (503) — not on a 429 (the key's quota is shared).
   for (const model of [...new Set([GEMINI_MODEL, 'gemini-3.5-flash'])]) {
@@ -79,7 +80,7 @@ async function generate(prompt: string): Promise<string> {
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
       last = new Error(`Gemini ${res.status}: ${String(body?.error?.message ?? '').slice(0, 160)}`);
-      if (res.status === 429) break;
+      if (res.status === 429) { flags.limited = true; break; }
       continue;
     }
     const meta = body?.candidates?.[0]?.urlContextMetadata?.urlMetadata ?? [];
@@ -101,7 +102,7 @@ const aiReader = GEMINI_KEY ? generate : null;
  */
 const RESEARCH_MODELS = [...new Set([GEMINI_MODEL, 'gemini-3.5-flash'])];
 const hostOf = (u: string) => { try { return new URL(u).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; } };
-async function research(prompt: string): Promise<{ text: string; hosts: string[] }> {
+async function research(prompt: string, flags: GoogleFlags = {}): Promise<{ text: string; hosts: string[] }> {
   let last: Error | null = null;
   let search = true;
   for (let i = 0; i < RESEARCH_MODELS.length; i++) {
@@ -118,7 +119,8 @@ async function research(prompt: string): Promise<{ text: string; hosts: string[]
     if (!res.ok) {
       last = new Error(`Gemini ${res.status}: ${String(body?.error?.message ?? '').slice(0, 160)}`);
       if (res.status === 429) {
-        if (!search) break;
+        if (!search) { flags.limited = true; break; }
+        flags.search = true;
         search = false; i--; // same model, URL context only
       }
       continue;
@@ -144,6 +146,8 @@ async function research(prompt: string): Promise<{ text: string; hosts: string[]
   throw last ?? new Error('Gemini did not answer.');
 }
 const aiResearch = GEMINI_KEY ? research : null;
+/** AI passes (fallback / live read) per user per Pakistan day; the phone shows "AI reads today N / limit". */
+const AI_PRICE_LIMIT = Number(Deno.env.get('AI_PRICE_LIMIT') ?? 20);
 
 Deno.serve(async (req) => {
   const base = cors(req.headers.get('origin'));
@@ -212,7 +216,18 @@ Deno.serve(async (req) => {
     async start(controller) {
       const emit = (event: unknown) => controller.enqueue(enc.encode(`${JSON.stringify(event)}\n`));
       try {
-        await refresh({ userId: auth.user.id, admin, quotes, emit, mufapIndex, generate: aiReader, research: aiResearch, scope, live });
+        // Per request: Google's 429s (shown on the phone) and the user's daily allowance of AI passes.
+        const google: GoogleFlags = {};
+        const takeAi = async () => {
+          const { data: used, error } = await admin.rpc('ai_usage_take', { p_user: auth.user.id, p_action: 'prices', p_limit: AI_PRICE_LIMIT });
+          if (error) throw error;
+          return used === null ? null : { used, limit: AI_PRICE_LIMIT };
+        };
+        await refresh({
+          userId: auth.user.id, admin, quotes, emit, mufapIndex, scope, live, takeAi, google,
+          generate: aiReader ? (p: string) => generate(p, google) : null,
+          research: aiResearch ? (p: string) => research(p, google) : null,
+        });
       } catch (err) {
         const status = (err as { status?: number })?.status;
         if (status === 429) emit({ type: 'busy', message: String((err as Error).message) });

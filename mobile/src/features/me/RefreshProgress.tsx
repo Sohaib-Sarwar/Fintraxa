@@ -37,6 +37,7 @@ export function nextProgress(p: Progress, e: RefreshEvent): Progress {
       };
     case 'source':
       if (e.source === 'ai') {
+        if (e.skipped === 'daily_limit') return { ...p, official: { state: 'skip', value: 'Daily limit' } };
         if (e.skipped || e.status === 'unavailable') return { ...p, official: { state: 'skip' } };
         const asked = e.requested ?? 0; const got = e.matched ?? 0;
         return { ...p, official: { state: 'ok', value: `${got}/${asked}` } };

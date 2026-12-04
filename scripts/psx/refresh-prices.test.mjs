@@ -467,3 +467,20 @@ test('live: every held price is read from its official page; only a newer one is
   await refresh({ userId: 'u1', admin: a2, quotes: stale, research, now: () => Date.parse('2026-12-04T07:00:00Z') });
   assert.deepEqual(a2.saved[0].p_psx.map((r) => [r.day, r.close]), [['2026-12-03', 579.46], ['2026-12-04', 580.1]], 'behind: the official page fills the day');
 });
+
+test('daily allowance: each AI pass takes one unit; used up = no AI call, reported as daily_limit', async () => {
+  let calls = 0;
+  const research = async () => { calls += 1; return { text: '{}', hosts: [] }; };
+  const behind = async () => ({ quotes: [{ symbol: 'FFC', status: 'unavailable' }] });
+  const now = () => Date.parse('2026-12-04T17:00:00Z');
+  let left = 1;
+  const takeAi = async () => (left-- > 0 ? { used: 20, limit: 20 } : null);
+  const events = [];
+  const ok = await refresh({ userId: 'u1', admin: fakeAdmin({ targets: { psx: ['FFC'], funds: [] } }), quotes: behind, research, now, takeAi, emit: (e) => events.push(e) });
+  assert.equal(calls, 2);
+  assert.deepEqual(ok.details.ai.usage, { used: 20, limit: 20 });
+  assert.deepEqual(events.find((e) => e.type === 'ai_start').usage, { used: 20, limit: 20 });
+  const out = await refresh({ userId: 'u1', admin: fakeAdmin({ targets: { psx: ['FFC'], funds: [] } }), quotes: behind, research, now, takeAi });
+  assert.equal(calls, 2, 'no call once the allowance is used up');
+  assert.equal(out.details.ai.skipped, 'daily_limit');
+});
