@@ -9,6 +9,8 @@
  * Plain JS, shared with the Node tests (scripts/psx/refresh-prices.test.mjs).
  */
 
+import { freshUrl, readDate } from './aiFallback.js';
+
 /** Managers read this way: MUFAP's/Fintraxa's manager name → its official daily-price page. */
 export const READ_VIA_AI = {
   'MCB Investment Management Limited': { id: 'mcb', url: 'https://www.mcbfunds.com/daily-funds-mobile/' },
@@ -24,10 +26,12 @@ export function readerPrompt(url, names) {
     'For each fund below, copy exactly what the page prints for the NAV (net asset value per unit) and the date that NAV',
     'applies to (the price / validity date column). Funds may be listed once per unit class; the NAV is the same.',
     'Do not use any other website, do not calculate, round or estimate. If the page could not be opened or a fund is',
-    'not on it, use null for that fund.',
+    'not on it, use null for that fund. When the page lists several dates for a fund, take the LATEST date and its NAV.',
+    'Copy the date exactly as the page prints it into "date_text" (Pakistani pages print the day first: 04-12-2026 is',
+    '4 December 2026).',
     'Funds:',
     ...names.map((n, i) => `${i + 1}. ${n}`),
-    'Answer with JSON only, no prose, exactly: {"page_read": true|false, "funds": [{"fund": "<name as listed above>", "nav": <number|null>, "date": "YYYY-MM-DD"|null}]}',
+    'Answer with JSON only, no prose, exactly: {"page_read": true|false, "funds": [{"fund": "<name as listed above>", "nav": <number|null>, "date_text": "<date as printed>"|null, "date": "YYYY-MM-DD"|null}]}',
   ].join('\n');
 }
 
@@ -52,9 +56,9 @@ export function acceptReads(a, b, names, { today = new Date().toISOString().slic
   const out = [];
   for (const name of names) {
     const x = pick(a, name); const y = pick(b, name);
-    const nav = Number(x?.nav); const date = x?.date;
-    if (!(nav > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(String(date ?? ''))) continue;
-    if (Number(y?.nav) !== nav || y?.date !== date) continue; // the two reads must agree exactly
+    const nav = Number(x?.nav); const date = readDate(x); // the printed date, parsed day-first by us
+    if (!(nav > 0) || !date) continue;
+    if (Number(y?.nav) !== nav || readDate(y) !== date) continue; // the two reads must agree exactly
     const age = (t - Date.parse(date)) / DAY;
     if (age > 10 || age < -5) continue;
     const prev = last.get(norm(name));
@@ -72,7 +76,7 @@ export function acceptReads(a, b, names, { today = new Date().toISOString().slic
  * URL-context tool (index.ts); it is passed in so tests can stand in for it.
  * → { managers: [{ amc, id, status, matched, url, error? }], funds: [{ ...row, amc, source_url }] }
  */
-export async function readManagersViaAi(funds, { generate, today, last } = {}) {
+export async function readManagersViaAi(funds, { generate, today, last, nowMs = Date.now() } = {}) {
   const byAmc = new Map();
   for (const f of funds) if (READ_VIA_AI[f.amc]) byAmc.set(f.amc, [...(byAmc.get(f.amc) ?? []), f.name]);
   const managers = []; const found = [];
@@ -80,9 +84,20 @@ export async function readManagersViaAi(funds, { generate, today, last } = {}) {
   await Promise.all([...byAmc].map(async ([amc, names]) => {
     const def = READ_VIA_AI[amc];
     try {
-      const prompt = readerPrompt(def.url, names);
-      const [ra, rb] = await Promise.all([generate(prompt), generate(prompt)]);
-      const rows = acceptReads(parseReader(ra), parseReader(rb), names, { today, last });
+      // Two copies of the page, each read twice: a fresh fetch (?fx=, the page as it is now) and Google's stored copy.
+      // Seen 2026-12-04: the stored copy still had Friday's NAVs at 22:30 after Monday's were posted, and a fresh fetch
+      // can meet MCB's bot check and come back empty. Per fund the newer date both reads of one copy agree on wins.
+      const errors = [];
+      const copies = await Promise.all([freshUrl(def.url, nowMs), def.url].map(async (url) => {
+        const prompt = readerPrompt(url, names);
+        const [ra, rb] = await Promise.allSettled([generate(prompt), generate(prompt)]);
+        if (ra.status === 'rejected' || rb.status === 'rejected') { errors.push(ra.reason ?? rb.reason); return null; }
+        return acceptReads(parseReader(ra.value), parseReader(rb.value), names, { today, last });
+      }));
+      if (copies.every((c) => c === null)) throw errors[0] ?? new Error('The page could not be read.');
+      const best = new Map();
+      for (const r of copies.flat().filter(Boolean)) if (!best.has(r.name) || r.validity_date > best.get(r.name).validity_date) best.set(r.name, r);
+      const rows = [...best.values()];
       managers.push({ amc, id: def.id, status: 'ok', via: 'gemini_url_context', url: def.url, matched: rows.length, requested: names.length });
       for (const r of rows) found.push({ ...r, amc, source_url: def.url });
     } catch (error) {

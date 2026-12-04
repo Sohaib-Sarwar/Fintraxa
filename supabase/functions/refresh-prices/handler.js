@@ -30,7 +30,7 @@
  * the progress live. Plain JS, shared with the Node tests (scripts/psx/refresh-prices.test.mjs).
  */
 import { READ_VIA_AI, readManagersViaAi } from './amcReader.js';
-import { aiFallback, expectedPsxDay, expectedNavDay, AI_COOLDOWN_MS } from './aiFallback.js';
+import { aiFallback, expectedPsxDay, expectedNavDay, AI_COOLDOWN_MS, AI_LIVE_COOLDOWN_MS } from './aiFallback.js';
 
 export const STALE_RUN_MS = 2 * 60_000;    // a "running" row older than this was abandoned
 export const MIN_GAP_MS = 20_000;          // one refresh per user per 20 s
@@ -100,10 +100,15 @@ async function batched(quotes, list, body, key) {
  *         mufapIndex() → Promise<Map<slug, { fund_name, category, amc, nav, repurchase_price, validity_date }>>,
  *         generate(prompt) → Promise<string> (Gemini with URL context; absent = managers behind a challenge wait),
  *         research(prompt) → Promise<{ text, hosts }> (Gemini with URL context + Google Search: the last-resort reader of
- *         official pages for whatever is still missing or behind, aiFallback.js; absent = no AI fallback) }
+ *         official pages for whatever is still missing or behind, aiFallback.js; absent = no AI fallback),
+ *         scope: 'all' | 'psx' | 'funds' (what to refresh; the phone's refresh window),
+ *         live: true = also read EVERY held price from its official page (PSX / the fund manager's site), not only what
+ *         is missing or behind; only a newer price is saved }
  * Returns the finished run row.
  */
-export async function refresh({ userId = null, admin, quotes, emit = () => {}, now = () => Date.now(), mufapIndex = async () => new Map(), generate = null, research = null }) {
+export async function refresh({ userId = null, admin, quotes, emit = () => {}, now = () => Date.now(), mufapIndex = async () => new Map(), generate = null, research = null, scope = 'all', live = false }) {
+  scope = ['psx', 'funds'].includes(scope) ? scope : 'all';
+  live = live === true;
   const t0 = now();
   const since = (t) => now() - t;
   const scheduled = userId === null;
@@ -126,17 +131,18 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
   if (runErr) throw runErr;
   emit({ type: 'start', run_id: run.id, at: run.requested_at });
 
-  const details = { steps: [] };
+  const details = { steps: [], request: { scope, live } };
   const step = (name, started, extra = {}) => { const s = { name, ms: since(started), ...extra }; details.steps.push(s); return s; };
 
   try {
     const tH = now();
     const { data: targets, error: tErr } = await admin.rpc('market_refresh_targets', { p_user: userId });
     if (tErr) throw tErr;
-    const symbols = targets?.psx ?? [];
+    const symbols = scope === 'funds' ? [] : targets?.psx ?? [];
     // MUFAP's own name, category and manager for each held fund, from its link; Fintraxa's as a fallback.
-    const index = (targets?.funds ?? []).length ? await mufapIndex().catch(() => new Map()) : new Map();
-    const funds = (targets?.funds ?? []).map((f) => {
+    const heldFunds = scope === 'psx' ? [] : targets?.funds ?? [];
+    const index = heldFunds.length ? await mufapIndex().catch(() => new Map()) : new Map();
+    const funds = heldFunds.map((f) => {
       const m = f.slug ? index.get(f.slug) : null;
       // The manager comes from Fintraxa's own fund record when MUFAP's list doesn't give one (late feed, fund not
       // listed), so the managers' own price pages are always asked — no dependence on MUFAP (owner, 2026-11-22).
@@ -175,7 +181,7 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
         const p = (prev ?? []).find((r) => r.fund_id === f.id);
         if (p) lastByName.set(fundNorm(f.mufapName), { price: Number(p.price), category: f.mufapCategory });
       }
-      const r = await readManagersViaAi(viaAi, { generate, today: new Date(now()).toISOString().slice(0, 10), last: lastByName });
+      const r = await readManagersViaAi(viaAi, { generate, today: new Date(now() + 5 * 3_600_000).toISOString().slice(0, 10), last: lastByName, nowMs: now() });
       emit({ type: 'source', source: 'amc_ai', ...step('amc_ai', tF, { matched: r.funds.length, requested: viaAi.length }), managers: r.managers });
       return r;
     })();
@@ -206,7 +212,7 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
     });
 
     // ── last resort: Gemini reads the official pages for whatever is still missing or behind (aiFallback.js) ──
-    const ai = await fillWithAi({ admin, userId, scheduled, research, now, emit, step, symbols, funds, psxRows, fundRows, fundResults });
+    const ai = await fillWithAi({ admin, userId, scheduled, research, now, emit, step, symbols, funds, psxRows, fundRows, fundResults, live });
 
     const tS = now();
     emit({ type: 'saving', psx: psxRows.length, funds: fundRows.length });
@@ -272,18 +278,21 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
  * to the fund results. One AI pass per caller per AI_COOLDOWN_MS. Never throws: the run keeps what it had.
  * → { psx: [accepted quote], details: { … } | null }
  */
-export async function fillWithAi({ admin, userId, scheduled, research, now, emit, step, symbols, funds, psxRows, fundRows, fundResults }) {
+export async function fillWithAi({ admin, userId, scheduled, research, now, emit, step, symbols, funds, psxRows, fundRows, fundResults, live = false }) {
   const none = { psx: [], details: null };
   if (!research || (!symbols.length && !funds.length)) return none;
   const tA = now();
   try {
     const nowMs = now();
-    const wantDay = expectedPsxDay(nowMs); const wantNav = expectedNavDay(nowMs);
+    const wantDay = expectedPsxDay(nowMs);
+    // Per fund: money-market NAVs are dated a working day ahead (expectedNavDay).
+    const wantNav = (f) => expectedNavDay(nowMs, f.mufapCategory, f.mufapName);
     const have = new Map();
     for (const r of psxRows) if (!have.get(r.symbol) || r.day > have.get(r.symbol)) have.set(r.symbol, r.day);
-    let stocks = symbols.filter((s) => !have.get(s) || have.get(s) < wantDay);
     const picked = new Map(fundResults.map((r) => [r.id, r.nav_date ?? null]));
-    let behind = funds.filter((f) => f.amc && (!picked.get(f.id) || picked.get(f.id) < wantNav));
+    // Live (asked for): every held price is read from its official page. Otherwise only what is missing or behind.
+    let stocks = live ? [...symbols] : symbols.filter((s) => !have.get(s) || have.get(s) < wantDay);
+    let behind = funds.filter((f) => f.amc && (live || !picked.get(f.id) || picked.get(f.id) < wantNav(f)));
     if (!stocks.length && !behind.length) return none;
 
     // What the database already has (an earlier refresh, the nightly capture): newer there = nothing to ask.
@@ -300,14 +309,17 @@ export async function fillWithAi({ admin, userId, scheduled, research, now, emit
       for (const r of data ?? []) if (!lastNav.has(r.fund_id)) lastNav.set(r.fund_id, { price: Number(r.price), date: r.nav_date });
     }
     const later = (a, b) => (!a ? b ?? null : !b ? a : a > b ? a : b);
-    stocks = stocks.filter((s) => (later(have.get(s), lastClose.get(s)?.date) ?? '') < wantDay);
-    behind = behind.filter((f) => (later(picked.get(f.id), lastNav.get(f.id)?.date) ?? '') < wantNav);
-    if (!stocks.length && !behind.length) return none;
+    if (!live) {
+      stocks = stocks.filter((s) => (later(have.get(s), lastClose.get(s)?.date) ?? '') < wantDay);
+      behind = behind.filter((f) => (later(picked.get(f.id), lastNav.get(f.id)?.date) ?? '') < wantNav(f));
+      if (!stocks.length && !behind.length) return none;
+    }
 
     // A double tap or a retry does not ask the model again for a while.
     // Only runs where the model was actually asked (`groups` set) count — a skipped run does not extend the wait.
+    // A live read the user asked for waits less than the automatic one.
     let recent = admin.from('market_refresh_runs').select('id').not('details->ai->groups', 'is', null)
-      .gte('requested_at', new Date(nowMs - AI_COOLDOWN_MS).toISOString());
+      .gte('requested_at', new Date(nowMs - (live ? AI_LIVE_COOLDOWN_MS : AI_COOLDOWN_MS)).toISOString());
     recent = scheduled ? recent.is('user_id', null) : recent.eq('user_id', userId);
     const { data: tried } = await recent.limit(1);
     if (tried?.length) {
@@ -316,14 +328,18 @@ export async function fillWithAi({ admin, userId, scheduled, research, now, emit
       return { psx: [], details };
     }
 
-    emit({ type: 'ai_start', psx: stocks, funds: behind.map((f) => f.name) });
+    emit({ type: 'ai_start', live, psx: stocks, funds: behind.map((f) => f.name) });
     const r = await aiFallback({
-      research, now: nowMs,
+      research, now: nowMs, live,
       stocks: stocks.map((s) => ({ symbol: s, have: later(have.get(s), lastClose.get(s)?.date), last: lastClose.get(s) ?? null })),
       funds: behind.map((f) => ({ name: f.mufapName, amc: f.amc, category: f.mufapCategory, have: later(picked.get(f.id), lastNav.get(f.id)?.date), last: lastNav.get(f.id) ?? null })),
     });
 
-    for (const q of r.psx) psxRows.push({ symbol: q.symbol, day: q.as_of, close: q.price, change: q.change, change_pct: q.change_pct });
+    for (const q of r.psx) {
+      // The official page's read replaces another source's price for the same session (one row per symbol and day).
+      for (let i = psxRows.length - 1; i >= 0; i--) if (psxRows[i].symbol === q.symbol && psxRows[i].day === q.as_of) psxRows.splice(i, 1);
+      psxRows.push({ symbol: q.symbol, day: q.as_of, close: q.price, change: q.change, change_pct: q.change_pct });
+    }
     const fundNorm = (s) => String(s ?? '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
     for (const row of r.funds) {
       const f = behind.find((x) => x.amc === row.amc && fundNorm(x.mufapName) === fundNorm(row.name));
@@ -336,7 +352,7 @@ export async function fillWithAi({ admin, userId, scheduled, research, now, emit
       }
     }
     const details = {
-      at: new Date(nowMs).toISOString(), expected: { psx: wantDay, funds: wantNav },
+      at: new Date(nowMs).toISOString(), live, expected: { psx: wantDay, funds: Object.fromEntries(behind.map((f) => [f.name, wantNav(f)])) },
       asked: { psx: stocks.length, funds: behind.length }, matched: { psx: r.psx.length, funds: r.funds.length }, groups: r.groups,
     };
     emit({ type: 'source', source: 'ai', ...step('ai', tA, { requested: stocks.length + behind.length, matched: r.psx.length + r.funds.length }), groups: r.groups });

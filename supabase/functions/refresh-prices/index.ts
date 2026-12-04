@@ -10,6 +10,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { refresh } from './handler.js';
 import { aiFallback } from './aiFallback.js';
+import { readerPrompt } from './amcReader.js';
 
 const QUOTES_URL = Deno.env.get('MARKET_QUOTES_URL') ?? 'https://pk-finance-cron.pk-microservice.workers.dev/v1/quotes';
 const FUNDS_URL = Deno.env.get('MARKET_FUNDS_URL') ?? 'https://sohaib-sarwar.github.io/PSX-MUFAP-MicroService/api/mufap/funds.json';
@@ -173,6 +174,16 @@ Deno.serve(async (req) => {
       });
       return new Response(JSON.stringify({ ms: Date.now() - t, result, reads }), { headers: jsonHeaders });
     }
+    // Which copy of a page has the prices now (operators only): each URL read once by the URL-context reader, nothing saved.
+    // Body: { probe: 'page', urls: [url], names: [fund name] }.
+    if (body?.probe === 'page') {
+      if (!aiReader) return new Response(JSON.stringify({ error: 'No GEMINI_API_KEY' }), { status: 503, headers: jsonHeaders });
+      const names = (body.names ?? []).slice(0, 8).map(String);
+      const reads = await Promise.all((body.urls ?? []).slice(0, 4).map(async (u: string) => {
+        try { return { url: u, text: (await generate(readerPrompt(String(u), names))).slice(0, 800) }; } catch (e) { return { url: u, error: String((e as Error).message) }; }
+      }));
+      return new Response(JSON.stringify({ reads }), { headers: jsonHeaders });
+    }
     try {
       const run = await refresh({ userId: null, admin, quotes, mufapIndex, generate: aiReader, research: aiResearch });
       return new Response(JSON.stringify({ id: run?.id, status: run?.status, psx: run?.psx_updated, funds: run?.mufap_updated, ms: run?.duration_ms }), { headers: jsonHeaders });
@@ -191,12 +202,17 @@ Deno.serve(async (req) => {
   const { data: auth } = await asUser.auth.getUser();
   if (!auth?.user) return new Response(JSON.stringify({ error: 'Sign in again.' }), { status: 401, headers: jsonHeaders });
 
+  // What to refresh (the phone's refresh window): { scope: 'all' | 'psx' | 'funds', live: boolean }. Empty body = all.
+  const opts = await req.json().catch(() => ({}));
+  const scope = ['psx', 'funds'].includes(opts?.scope) ? opts.scope : 'all';
+  const live = opts?.live === true;
+
   const enc = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
       const emit = (event: unknown) => controller.enqueue(enc.encode(`${JSON.stringify(event)}\n`));
       try {
-        await refresh({ userId: auth.user.id, admin, quotes, emit, mufapIndex, generate: aiReader, research: aiResearch });
+        await refresh({ userId: auth.user.id, admin, quotes, emit, mufapIndex, generate: aiReader, research: aiResearch, scope, live });
       } catch (err) {
         const status = (err as { status?: number })?.status;
         if (status === 429) emit({ type: 'busy', message: String((err as Error).message) });
