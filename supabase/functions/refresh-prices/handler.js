@@ -103,10 +103,12 @@ async function batched(quotes, list, body, key) {
  *         official pages for whatever is still missing or behind, aiFallback.js; absent = no AI fallback),
  *         scope: 'all' | 'psx' | 'funds' (what to refresh; the phone's refresh window),
  *         live: true = also read EVERY held price from its official page (PSX / the fund manager's site), not only what
- *         is missing or behind; only a newer price is saved }
+ *         is missing or behind; only a newer price is saved,
+ *         takeAi() → Promise<{ used, limit } | null>: takes one unit of the user's daily AI allowance (null = used up),
+ *         google: { limited, search } set by index.ts when Google answered 429 (shown on the phone) }
  * Returns the finished run row.
  */
-export async function refresh({ userId = null, admin, quotes, emit = () => {}, now = () => Date.now(), mufapIndex = async () => new Map(), generate = null, research = null, scope = 'all', live = false }) {
+export async function refresh({ userId = null, admin, quotes, emit = () => {}, now = () => Date.now(), mufapIndex = async () => new Map(), generate = null, research = null, scope = 'all', live = false, takeAi = null, google = null }) {
   scope = ['psx', 'funds'].includes(scope) ? scope : 'all';
   live = live === true;
   const t0 = now();
@@ -212,7 +214,7 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
     });
 
     // ── last resort: Gemini reads the official pages for whatever is still missing or behind (aiFallback.js) ──
-    const ai = await fillWithAi({ admin, userId, scheduled, research, now, emit, step, symbols, funds, psxRows, fundRows, fundResults, live });
+    const ai = await fillWithAi({ admin, userId, scheduled, research, now, emit, step, symbols, funds, psxRows, fundRows, fundResults, live, takeAi, google });
 
     const tS = now();
     emit({ type: 'saving', psx: psxRows.length, funds: fundRows.length });
@@ -278,7 +280,7 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
  * to the fund results. One AI pass per caller per AI_COOLDOWN_MS. Never throws: the run keeps what it had.
  * → { psx: [accepted quote], details: { … } | null }
  */
-export async function fillWithAi({ admin, userId, scheduled, research, now, emit, step, symbols, funds, psxRows, fundRows, fundResults, live = false }) {
+export async function fillWithAi({ admin, userId, scheduled, research, now, emit, step, symbols, funds, psxRows, fundRows, fundResults, live = false, takeAi = null, google = null }) {
   const none = { psx: [], details: null };
   if (!research || (!symbols.length && !funds.length)) return none;
   const tA = now();
@@ -328,7 +330,17 @@ export async function fillWithAi({ admin, userId, scheduled, research, now, emit
       return { psx: [], details };
     }
 
-    emit({ type: 'ai_start', live, psx: stocks, funds: behind.map((f) => f.name) });
+    // The user's daily allowance of AI passes (ai_usage 'prices'); the schedule has none.
+    let usage = null;
+    if (takeAi) {
+      usage = await takeAi();
+      if (!usage) {
+        const details = { at: new Date(nowMs).toISOString(), skipped: 'daily_limit', asked: { psx: stocks.length, funds: behind.length } };
+        emit({ type: 'source', source: 'ai', ...step('ai', tA, { skipped: 'daily_limit' }) });
+        return { psx: [], details };
+      }
+    }
+    emit({ type: 'ai_start', live, usage, psx: stocks, funds: behind.map((f) => f.name) });
     const r = await aiFallback({
       research, now: nowMs, live,
       stocks: stocks.map((s) => ({ symbol: s, have: later(have.get(s), lastClose.get(s)?.date), last: lastClose.get(s) ?? null })),
@@ -354,6 +366,7 @@ export async function fillWithAi({ admin, userId, scheduled, research, now, emit
     const details = {
       at: new Date(nowMs).toISOString(), live, expected: { psx: wantDay, funds: Object.fromEntries(behind.map((f) => [f.name, wantNav(f)])) },
       asked: { psx: stocks.length, funds: behind.length }, matched: { psx: r.psx.length, funds: r.funds.length }, groups: r.groups,
+      usage, google: google?.limited || google?.search ? { ...google } : undefined,
     };
     emit({ type: 'source', source: 'ai', ...step('ai', tA, { requested: stocks.length + behind.length, matched: r.psx.length + r.funds.length }), groups: r.groups });
     return { psx: r.psx, details };
