@@ -5,13 +5,15 @@ import assert from 'node:assert/strict';
 import { refresh, pickFund, pickNewest, MIN_GAP_MS, BATCH } from '../../supabase/functions/refresh-prices/handler.js';
 
 /** Just enough of supabase-js: one table (market_refresh_runs) and two RPCs. */
-function fakeAdmin({ targets, lastRun = null }) {
+function fakeAdmin({ targets, lastRun = null, tables = {}, recentAi = [] }) {
   const runs = []; const saved = []; const filters = [];
-  const table = () => {
-    const q = { _op: 'select', _patch: null, _id: null };
+  const table = (name) => {
+    const q = { _op: 'select', _patch: null, _id: null, _name: name, _ai: false };
     Object.assign(q, {
       select: () => q, eq: (c, v) => { if (c === 'id') q._id = v; else filters.push([c, 'eq', v]); return q; },
-      is: (c, v) => { filters.push([c, 'is', v]); return q; }, order: () => q, limit: () => q,
+      is: (c, v) => { filters.push([c, 'is', v]); return q; }, order: () => q,
+      in: () => q, gte: () => q, not: (c) => { if (String(c).startsWith('details->ai')) q._ai = true; return q; },
+      limit: () => (tables[name] || q._ai ? Promise.resolve({ data: q._ai ? recentAi : tables[name] }) : q),
       maybeSingle: async () => ({ data: lastRun }),
       insert: (row) => { const r = { id: runs.length + 1, requested_at: new Date(0).toISOString(), status: 'running', ...row }; runs.push(r); q._row = r; return q; },
       update: (patch) => { q._patch = patch; return q; },
@@ -25,7 +27,7 @@ function fakeAdmin({ targets, lastRun = null }) {
   };
   const admin = {
     runs, saved, filters, targetArgs: [],
-    from: () => table(),
+    from: (name) => table(name),
     rpc: async (name, args) => {
       if (name === 'market_refresh_targets') { admin.targetArgs.push(args); return { data: targets }; }
       if (name === 'market_refresh_save') { saved.push(args); return { data: { psx_saved: args.p_psx.length, funds_saved: args.p_funds.length } }; }
@@ -123,8 +125,15 @@ test('a refreshed PSX price replaces the board only when it is newer', async () 
   };
   const out = preferNewerPrices(live, history, '2026-11-06');
   assert.deepEqual([out.MEBL.current, out.MEBL.change_pct, out.MEBL.as_of, out.MEBL.refreshed], [570.78, 3.73, '2026-11-10', true]);
-  assert.equal(out.FFC.current, 562.62, 'same date: the board wins');
+  assert.equal(out.FFC.current, 562.62, 'same date, times unknown: the board wins');
   assert.equal(out.FFC.refreshed, undefined);
+  // Same session, the refresh fetched after the board was published: the later fetch wins (owner, 2026-12-04).
+  const sameDay = { FFC: [{ date: '2026-11-06', close: '563.10', change_pct: '0.08', captured_at: '2026-11-06T16:30:00Z' }] };
+  const later = preferNewerPrices(live, sameDay, '2026-11-06', '2026-11-06T13:53:00Z');
+  assert.deepEqual([later.FFC.current, later.FFC.refreshed, later.FFC.fetched_at], [563.1, true, '2026-11-06T16:30:00Z']);
+  const earlier = preferNewerPrices(live, { FFC: [{ ...sameDay.FFC[0], captured_at: '2026-11-06T10:00:00Z' }] }, '2026-11-06', '2026-11-06T13:53:00Z');
+  assert.equal(earlier.FFC.current, 562.62, 'an intraday read older than the board loses to it');
+  assert.equal(preferNewerPrices(live, { FFC: [{ date: '2026-11-05', close: '1', captured_at: '2026-11-07T00:00:00Z' }] }, '2026-11-06', '2026-11-06T13:53:00Z').FFC.current, 562.62, 'an older session never wins');
 });
 
 test('a fund is looked up by its MUFAP link, not by the name Fintraxa stores', async () => {
@@ -262,4 +271,104 @@ test('refresh summary: updated vs not updated, each with its reason', async () =
   const all = refreshSummary({ details: { psx: [{ symbol: 'AAA', status: 'ok', price: 1, as_of: '2026-11-20' }], funds: [] } });
   assert.equal(all.tone, 'ok');
   assert.equal(all.headline, 'Prices updated: all 1 stock.');
+});
+
+import { aiFallback, acceptPsx, acceptFunds, expectedPsxDay, expectedNavDay, hostOf } from '../../supabase/functions/refresh-prices/aiFallback.js';
+
+test('AI fallback: the day a price should be for (PKT, weekends skipped)', () => {
+  const at = (iso) => Date.parse(iso);
+  assert.equal(expectedPsxDay(at('2026-12-04T04:00:00Z')), '2026-12-03', 'Fri 09:00 PKT: before the open, Thursday');
+  assert.equal(expectedPsxDay(at('2026-12-04T06:00:00Z')), '2026-12-04', 'Fri 11:00 PKT: today');
+  assert.equal(expectedPsxDay(at('2026-12-06T06:00:00Z')), '2026-12-04', 'Sunday: Friday');
+  assert.equal(expectedPsxDay(at('2026-12-07T02:00:00Z')), '2026-12-04', 'Mon 07:00 PKT: Friday');
+  assert.equal(expectedNavDay(at('2026-12-04T15:00:00Z')), '2026-12-03', 'Fri 20:00 PKT: Thursday NAV');
+  assert.equal(expectedNavDay(at('2026-12-04T17:00:00Z')), '2026-12-04', 'Fri 22:00 PKT: Friday NAV');
+  assert.equal(expectedNavDay(at('2026-12-05T10:00:00Z')), '2026-12-04', 'Saturday: Friday NAV');
+  assert.equal(hostOf('https://www.ublfunds.com.pk/x'), 'ublfunds.com.pk');
+});
+
+test('AI fallback keeps a PSX price only when two reads agree, from PSX, recent, newer and within the daily limit', () => {
+  const r = (quotes, hosts = ['dps.psx.com.pk']) => ({ json: { quotes }, hosts });
+  const q = (symbol, price, date, url = `https://dps.psx.com.pk/company/${symbol}`) => ({ symbol, price, change: 1, change_pct: 0.5, date, source_url: url });
+  const a = r([q('FFC', 579.46, '2026-12-04'), q('MEBL', 545.07, '2026-12-04'), q('SYS', 200, '2026-12-04'), q('LUCK', 418, '2026-12-04', 'https://example.com/luck')]);
+  const b = r([q('FFC', 579.46, '2026-12-04'), q('MEBL', 545, '2026-12-04'), q('SYS', 200, '2026-12-04'), q('LUCK', 418, '2026-12-04', 'https://example.com/luck')]);
+  const last = new Map([['FFC', { close: 576.73, date: '2026-12-03' }], ['SYS', { close: 118.84, date: '2026-12-03' }]]);
+  const ok = acceptPsx(a, b, ['FFC', 'MEBL', 'SYS', 'LUCK'], { today: '2026-12-04', last });
+  assert.deepEqual(ok.map((x) => [x.symbol, x.price, x.as_of]), [['FFC', 579.46, '2026-12-04']], 'disagreeing reads, a 68% jump and a non-PSX page are dropped');
+  assert.deepEqual(acceptPsx(a, a, ['FFC'], { today: '2026-12-04', after: new Map([['FFC', '2026-12-04']]) }), [], 'not newer than what the other sources had');
+  assert.deepEqual(acceptPsx(a, a, ['FFC'], { today: '2026-12-02' }), [], 'a date after today is not taken');
+  assert.deepEqual(acceptPsx(r(a.json.quotes, ['example.com']), r(a.json.quotes, ['example.com']), ['FFC'], { today: '2026-12-04' }), [], 'PSX was neither read nor cited');
+});
+
+test('AI fallback keeps a fund NAV only from the manager\'s own site or MUFAP, agreed twice and plausible', () => {
+  const amc = 'Al Meezan Investment Management Limited';
+  const r = (funds, hosts = ['almeezangroup.com', 'mufap.com.pk']) => ({ json: { funds }, hosts });
+  const f = (fund, nav, date, url) => ({ fund, nav, date, source_url: url });
+  const names = ['Meezan Islamic Fund', 'KSE Meezan Index Fund', 'Al Meezan Mutual Fund', 'Meezan Cash Fund'];
+  const rows = [
+    f(names[0], 161.5, '2026-12-04', 'https://www.almeezangroup.com/fund-prices/'),
+    f(names[1], 180.9, '2026-12-04', 'https://www.mufap.com.pk/Industry/IndustryStatDaily?tab=1'),
+    f(names[2], 49.7, '2026-12-04', 'https://www.somenews.pk/meezan'),
+    f(names[3], 60, '2026-12-04', 'https://www.almeezangroup.com/fund-prices/'),
+  ];
+  const last = new Map([['meezancashfund', { price: 53.86, category: 'Money Market' }]]);
+  const ok = acceptFunds(r(rows), r(rows), names, amc, { today: '2026-12-04', last });
+  assert.deepEqual(ok.map((x) => [x.name, x.price, x.source]), [[names[0], 161.5, 'amc'], [names[1], 180.9, 'mufap']], 'a news site and an 11% money-market jump are dropped');
+  assert.deepEqual(acceptFunds(r(rows), r(rows.map((x) => ({ ...x, nav: x.nav + 0.01 }))), names, amc, { today: '2026-12-04' }), [], 'the two reads must agree');
+});
+
+test('refresh: what every source left missing or behind is read by AI, saved and reported as such', async () => {
+  const MEEZAN = 'Al Meezan Investment Management Limited';
+  const tgt = { psx: ['FFC', 'MEBL'], funds: [{ id: 'f9', name: 'Meezan Islamic Fund', category: 'Equity', slug: 'meezan-islamic-fund', amc_name: MEEZAN }] };
+  const admin = fakeAdmin({ targets: tgt, tables: {
+    psx_price_history: [{ symbol: 'MEBL', price_date: '2026-12-03', close: '530.19' }],
+    mf_nav_history: [{ fund_id: 'f9', nav_date: '2026-12-03', price: '162.2082' }],
+  } });
+  const quotes = async (body) => {
+    if (body.source === 'psx') return { quotes: [{ symbol: 'FFC', status: 'ok', price: 579.46, change: 2.73, change_pct: 0.47, as_of: '2026-12-04' }, { symbol: 'MEBL', status: 'unavailable' }] };
+    if (body.source === 'amc') return { status: 'ok', managers: [{ amc: MEEZAN, id: 'meezan', status: 'ok' }], funds: [{ name: 'Meezan Islamic Fund', amc: MEEZAN, price: 162.2082, validity_date: '2026-12-03', kind: 'repurchase' }] };
+    return { status: 'blocked', error: 'MUFAP refused the request (Cloudflare challenge).', funds: [] };
+  };
+  const asked = [];
+  const research = async (prompt) => {
+    asked.push(prompt);
+    if (/dps\.psx\.com\.pk/.test(prompt)) return { text: '{"quotes":[{"symbol":"MEBL","price":545.07,"change":14.88,"change_pct":2.81,"date":"2026-12-04","source_url":"https://dps.psx.com.pk/company/MEBL"}]}', hosts: ['dps.psx.com.pk'] };
+    return { text: '```json\n{"funds":[{"fund":"Meezan Islamic Fund","nav":163.1,"date":"2026-12-04","source_url":"https://www.almeezangroup.com/fund-prices"}]}\n```', hosts: ['almeezangroup.com'] };
+  };
+  const events = [];
+  // Fri 4 Dec 2026, 22:00 PKT: Friday's close and Friday's NAV are due.
+  const run = await refresh({ userId: 'u1', admin, quotes, research, emit: (e) => events.push(e), now: () => Date.parse('2026-12-04T17:00:00Z') });
+  assert.equal(asked.length, 4, 'one PSX group and one manager, each read twice');
+  assert.match(asked.find((p) => /Meezan Islamic/.test(p)), /almeezangroup\.com/);
+  const saved = admin.saved[0];
+  assert.deepEqual(saved.p_psx.map((r) => [r.symbol, r.day, r.close]), [['FFC', '2026-12-04', 579.46], ['MEBL', '2026-12-04', 545.07]]);
+  assert.deepEqual(saved.p_funds.map((r) => [r.fund_id, r.nav_date, r.price, r.source]), [['f9', '2026-12-03', 162.2082, 'amc'], ['f9', '2026-12-04', 163.1, 'amc']]);
+  assert.equal(run.status, 'ok');
+  assert.equal(run.psx_updated, 2);
+  assert.equal(run.mufap_updated, 1);
+  assert.deepEqual(run.details.ai.matched, { psx: 1, funds: 1 });
+  assert.ok(events.some((e) => e.type === 'source' && e.source === 'ai' && e.matched === 2));
+  const { refreshSummary } = await import('../../src/lib/market/refreshSummary.js');
+  const sum = refreshSummary(run);
+  assert.equal(sum.headline, 'Prices updated: all 2 stocks and all 1 fund.');
+  assert.deepEqual(sum.updated.map((u) => u.source), ['PSX company page', 'PSX company page, read by Google AI', 'Al Meezan website, read by Google AI']);
+});
+
+test('refresh: nothing behind, or asked a few minutes ago, means no AI call', async () => {
+  let calls = 0;
+  const research = async () => { calls += 1; return { text: '{}', hosts: [] }; };
+  const quotes = async (body) => (body.source === 'psx' ? { quotes: [{ symbol: 'FFC', status: 'ok', price: 579.46, as_of: '2026-12-04' }] } : { status: 'ok', funds: [] });
+  const now = () => Date.parse('2026-12-04T17:00:00Z');
+  await refresh({ userId: 'u1', admin: fakeAdmin({ targets: { psx: ['FFC'], funds: [] } }), quotes, research, now });
+  assert.equal(calls, 0, 'everything current');
+  const behind = async () => ({ quotes: [{ symbol: 'FFC', status: 'unavailable' }] });
+  const run = await refresh({ userId: 'u1', admin: fakeAdmin({ targets: { psx: ['FFC'], funds: [] }, recentAi: [{ id: 7 }] }), quotes: behind, research, now });
+  assert.equal(calls, 0, 'cooldown');
+  assert.equal(run.details.ai.skipped, 'cooldown');
+  assert.equal(run.status, 'failed');
+});
+
+test('AI fallback asks nothing without a key', async () => {
+  const r = await aiFallback({ stocks: [{ symbol: 'FFC' }], funds: [], research: null });
+  assert.deepEqual(r, { psx: [], funds: [], groups: [] });
 });

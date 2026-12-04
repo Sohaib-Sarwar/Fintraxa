@@ -110,7 +110,7 @@ export function useLedger() {
       ]);
       const fundIds = [...new Set(entries.map((e) => e.fund_id))];
       const navs = fundIds.length
-        ? await fetchAll(() => supabase.from('mf_nav_history').select('id, fund_id, nav_date, price::text, price_kind, source, imported_at')
+        ? await fetchAll(() => supabase.from('mf_nav_history').select('id, fund_id, nav_date, price::text, price_kind, source, imported_at, last_seen_at')
           .in('fund_id', fundIds).order('nav_date').order('id'))
         : [];
       return { entries, components, funds, amcs, accounts, navs, checkpoints: await unitCheckpoints() } as unknown as Ledger;
