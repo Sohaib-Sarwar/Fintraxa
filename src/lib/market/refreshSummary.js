@@ -33,8 +33,10 @@ function fundSource(f, amc) {
   // Read from the official page by Gemini, after every other source had nothing newer (aiFallback.js).
   if (f.via === 'ai') return f.source === 'amc' ? `${shortAmc(f.amc)} website, read by Google AI` : 'MUFAP website, read by Google AI';
   if (f.source !== 'amc') return 'MUFAP';
-  const m = (amc?.managers ?? []).find((x) => x.amc === f.amc);
-  return m?.via === 'gemini_url_context' ? `${shortAmc(f.amc)} website, via Google` : `${shortAmc(f.amc)} website`;
+  const ms = (amc?.managers ?? []).filter((x) => x.amc === f.amc);
+  // Read on the phone itself (MCB's page stops servers; phonePage.js) = straight from the website.
+  if (ms.some((m) => m.via === 'phone' && m.matched > 0)) return `${shortAmc(f.amc)} website`;
+  return ms[0]?.via === 'gemini_url_context' ? `${shortAmc(f.amc)} website, via Google` : `${shortAmc(f.amc)} website`;
 }
 
 /**
@@ -57,14 +59,16 @@ export function refreshSummary(run) {
       notUpdated.push({ kind: 'stock', name: q.symbol, symbol: q.symbol, reason: PSX_REASON[q.status] ?? 'PSX gave no price for it.', short: PSX_SHORT[q.status] ?? 'No price' });
     }
   }
-  for (const f of d.funds ?? []) {
+  // Funds held before (held: false) are refreshed too, for a buy-back, but the report is about what is held now.
+  const heldFunds = (d.funds ?? []).filter((f) => f.held !== false);
+  for (const f of heldFunds) {
     if (f.price > 0 && f.nav_date) {
       updated.push({ kind: 'fund', name: f.name, code: codeOf(f), amc: f.amc ?? null, price: Number(f.price), dp: 4, date: f.nav_date, source: fundSource(f, d.amc), sourceShort: `${f.source === 'amc' ? shortAmc(f.amc) : 'MUFAP'}${f.via === 'ai' ? ' · AI' : ''}`, priceKind: f.kind === 'repurchase' ? 'Repurchase' : 'NAV' });
     } else {
       notUpdated.push({ kind: 'fund', name: f.name, code: codeOf(f), amc: f.amc ?? null, reason: fundReason(f, d.amc, d.ai), short: 'No new price' });
     }
   }
-  const stocks = (d.psx ?? []).length; const funds = (d.funds ?? []).length;
+  const stocks = (d.psx ?? []).length; const funds = heldFunds.length;
   const okS = updated.filter((u) => u.kind === 'stock').length; const okF = updated.filter((u) => u.kind === 'fund').length;
   const total = stocks + funds;
   const tone = total === 0 ? 'ok' : notUpdated.length === 0 ? 'ok' : updated.length === 0 ? 'failed' : 'partial';

@@ -30,6 +30,7 @@
  * the progress live. Plain JS, shared with the Node tests (scripts/psx/refresh-prices.test.mjs).
  */
 import { READ_VIA_AI, readManagersViaAi } from './amcReader.js';
+import { PHONE_PAGES, matchPhonePage } from './phonePage.js';
 import { aiFallback, expectedPsxDay, expectedNavDay, AI_COOLDOWN_MS, AI_LIVE_COOLDOWN_MS } from './aiFallback.js';
 
 export const STALE_RUN_MS = 2 * 60_000;    // a "running" row older than this was abandoned
@@ -74,6 +75,19 @@ export function pickNewest(mufap, amc) {
   return fromAmc.nav_date > mufap.nav_date ? fromAmc : mufap;
 }
 
+/** The last shared price on file per fund → Map<normalised MUFAP name, { price, category }> (the plausibility band). */
+async function lastPrices(admin, list) {
+  const out = new Map();
+  if (!list.length) return out;
+  const { data } = await admin.from('mf_nav_history').select('fund_id, price, nav_date').in('fund_id', list.map((f) => f.id))
+    .is('user_id', null).order('nav_date', { ascending: false }).limit(list.length * 8);
+  for (const f of list) {
+    const p = (data ?? []).find((r) => r.fund_id === f.id);
+    if (p) out.set(fundNorm(f.mufapName), { price: Number(p.price), category: f.mufapCategory });
+  }
+  return out;
+}
+
 const fundKey = (name, category) => `${String(name ?? '').trim().toLowerCase()}|${String(category ?? '').trim().toLowerCase()}`;
 /** The worker's fundNorm: "Al-Ameen …" and "Al Ameen …" are the same fund. */
 export const fundNorm = (s) => String(s ?? '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
@@ -104,11 +118,12 @@ async function batched(quotes, list, body, key) {
  *         scope: 'all' | 'psx' | 'funds' (what to refresh; the phone's refresh window),
  *         live: true = also read EVERY held price from its official page (PSX / the fund manager's site), not only what
  *         is missing or behind; only a newer price is saved,
+ *         page: { url, title, tables, text } = a manager's price page as the phone's browser saw it (phonePage.js),
  *         takeAi() → Promise<{ used, limit } | null>: takes one unit of the user's daily AI allowance (null = used up),
  *         google: { limited, search } set by index.ts when Google answered 429 (shown on the phone) }
  * Returns the finished run row.
  */
-export async function refresh({ userId = null, admin, quotes, emit = () => {}, now = () => Date.now(), mufapIndex = async () => new Map(), generate = null, research = null, scope = 'all', live = false, takeAi = null, google = null }) {
+export async function refresh({ userId = null, admin, quotes, emit = () => {}, now = () => Date.now(), mufapIndex = async () => new Map(), generate = null, research = null, scope = 'all', live = false, takeAi = null, google = null, page = null }) {
   scope = ['psx', 'funds'].includes(scope) ? scope : 'all';
   live = live === true;
   const t0 = now();
@@ -148,9 +163,30 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
       const m = f.slug ? index.get(f.slug) : null;
       // The manager comes from Fintraxa's own fund record when MUFAP's list doesn't give one (late feed, fund not
       // listed), so the managers' own price pages are always asked — no dependence on MUFAP (owner, 2026-11-22).
-      return { ...f, mufapName: m?.fund_name ?? f.name, mufapCategory: m?.category ?? f.category ?? '', amc: m?.amc ?? f.amc_name ?? null, published: publishedPick(m) };
+      // held: units on hand now. Funds held before are refreshed too (a holder often buys back into them); the AI
+      // fallback and the run's status cover held funds only.
+      return { ...f, held: f.held !== false, mufapName: m?.fund_name ?? f.name, mufapCategory: m?.category ?? f.category ?? '', amc: m?.amc ?? f.amc_name ?? null, published: publishedPick(m) };
     });
-    emit({ type: 'holdings', ...step('holdings', tH), psx: symbols, funds: funds.map((f) => f.name) });
+    const heldOnly = funds.filter((f) => f.held);
+    emit({ type: 'holdings', ...step('holdings', tH), psx: symbols, funds: heldOnly.map((f) => f.name), history: funds.length - heldOnly.length });
+
+    // The phone's own read of a manager's page (MCB: a bot check stops every server reader). Checked; phonePage.js.
+    const phone = { rows: [], managers: [] };
+    if (page) {
+      const tP = now();
+      for (const amc of Object.keys(PHONE_PAGES)) {
+        const list = funds.filter((f) => f.amc === amc);
+        if (!list.length) continue;
+        const lastP = await lastPrices(admin, list);
+        const r = matchPhonePage(page, list.map((f) => ({ id: f.id, name: f.mufapName, alt: f.name, amc, category: f.mufapCategory })), {
+          today: new Date(now() + 5 * 3_600_000).toISOString().slice(0, 10), last: lastP,
+        });
+        phone.rows.push(...r.rows);
+        phone.managers.push({ amc, id: PHONE_PAGES[amc].id, via: 'phone', status: r.status, matched: r.matched, requested: r.requested, url: PHONE_PAGES[amc].url, ...(r.error ? { error: r.error } : {}) });
+        emit({ type: 'source', source: 'amc_phone', ...step('amc_phone', tP, { status: r.status, matched: r.matched, requested: r.requested }) });
+      }
+    }
+    const phoneHas = new Set(phone.rows.map((r) => `${fundNorm(r.name)}|${r.amc}`));
 
     // ── fetch, in parallel; each source reports as soon as it lands ──
     const tF = now();
@@ -173,16 +209,11 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
       return r;
     });
     // Managers behind a bot challenge: their own page, read through Gemini's URL context (checked; amcReader.js).
-    const viaAi = managed.filter((f) => READ_VIA_AI[f.amc]);
+    // Skipped for the funds the phone already read from the page itself.
+    const viaAi = managed.filter((f) => READ_VIA_AI[f.amc] && !phoneHas.has(`${fundNorm(f.name)}|${f.amc}`));
     const aiJob = (async () => {
       if (!viaAi.length || !generate) return null;
-      const lastByName = new Map();
-      const ids = funds.filter((f) => READ_VIA_AI[f.amc]).map((f) => f.id);
-      const { data: prev } = await admin.from('mf_nav_history').select('fund_id, price, nav_date').in('fund_id', ids).order('nav_date', { ascending: false }).limit(60);
-      for (const f of funds.filter((x) => READ_VIA_AI[x.amc])) {
-        const p = (prev ?? []).find((r) => r.fund_id === f.id);
-        if (p) lastByName.set(fundNorm(f.mufapName), { price: Number(p.price), category: f.mufapCategory });
-      }
+      const lastByName = await lastPrices(admin, funds.filter((f) => READ_VIA_AI[f.amc]));
       const r = await readManagersViaAi(viaAi, { generate, today: new Date(now() + 5 * 3_600_000).toISOString().slice(0, 10), last: lastByName, nowMs: now() });
       emit({ type: 'source', source: 'amc_ai', ...step('amc_ai', tF, { matched: r.funds.length, requested: viaAi.length }), managers: r.managers });
       return r;
@@ -199,7 +230,12 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
       .map((q) => ({ symbol: q.symbol, day: q.as_of, close: q.price, change: q.change, change_pct: q.change_pct }));
     const byKey = (res) => new Map((res?.funds ?? []).map((r) => [fundKey(r.name, r.category), r]));
     const m1 = byKey(t1Res); const m3 = byKey(t3Res);
-    const mA = new Map([...(amcRes?.funds ?? []), ...(aiRes?.funds ?? [])].map((r) => [`${fundNorm(r.name)}|${r.amc}`, r]));
+    // Per fund the newest of the managers' readings (worker, phone, Gemini); the first on a tie.
+    const mA = new Map();
+    for (const r of [...(amcRes?.funds ?? []), ...phone.rows, ...(aiRes?.funds ?? [])]) {
+      const k = `${fundNorm(r.name)}|${r.amc}`;
+      if (!mA.has(k) || (r.validity_date ?? '') > (mA.get(k).validity_date ?? '')) mA.set(k, r);
+    }
     const fundRows = [];
     const fundResults = funds.map((f) => {
       const k = fundKey(f.mufapName, f.mufapCategory);
@@ -210,11 +246,11 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
           source: picked.source, slug: picked.source === 'amc' ? (picked.source_url ?? f.slug) : f.slug,
         });
       }
-      return { id: f.id, name: f.name, amc: f.amc, amc_code: f.amc_code ?? null, ...(picked ?? { status: 'not_found' }) };
+      return { id: f.id, name: f.name, amc: f.amc, amc_code: f.amc_code ?? null, ...(f.held ? {} : { held: false }), ...(picked ?? { status: 'not_found' }) };
     });
 
     // ── last resort: Gemini reads the official pages for whatever is still missing or behind (aiFallback.js) ──
-    const ai = await fillWithAi({ admin, userId, scheduled, research, now, emit, step, symbols, funds, psxRows, fundRows, fundResults, live, takeAi, google });
+    const ai = await fillWithAi({ admin, userId, scheduled, research, now, emit, step, symbols, funds: heldOnly, psxRows, fundRows, fundResults, live, takeAi, google });
 
     const tS = now();
     emit({ type: 'saving', psx: psxRows.length, funds: fundRows.length });
@@ -224,7 +260,8 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
 
     const mufapStatus = [t1Res?.status, t3Res?.status].filter(Boolean);
     const psxOk = !symbols.length || new Set(psxRows.map((r) => r.symbol)).size === symbols.length;
-    const fundsOk = !funds.length || new Set(fundRows.map((r) => r.fund_id)).size === funds.length;
+    const savedIds = new Set(fundRows.map((r) => r.fund_id));
+    const fundsOk = heldOnly.every((f) => savedIds.has(f.id));
     const status = psxOk && fundsOk ? 'ok' : (psxRows.length || fundRows.length) ? 'partial' : 'failed';
     const aiQuote = new Map(ai.psx.map((q) => [q.symbol, q]));
     const quoted = new Set((psxRes?.quotes ?? []).map((q) => String(q.symbol).toUpperCase()));
@@ -251,7 +288,7 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
     };
     details.amc = {
       status: amcRes?.status ?? (managed.length ? 'unavailable' : 'none'),
-      managers: [...(amcRes?.managers ?? []), ...(aiRes?.managers ?? [])],
+      managers: [...(amcRes?.managers ?? []), ...phone.managers, ...(aiRes?.managers ?? [])],
       unsupported: (amcRes?.unsupported ?? []).filter((a) => !(READ_VIA_AI[a] && aiRes?.managers?.length)),
       error: amcRes?.failed ?? aiRes?.failed ?? null,
     };
@@ -259,7 +296,7 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
     const finished = {
       finished_at: new Date(now()).toISOString(), status, duration_ms: since(t0),
       psx_requested: symbols.length, psx_updated: new Set(psxRows.map((r) => r.symbol)).size,
-      mufap_requested: funds.length, mufap_updated: new Set(fundRows.map((r) => r.fund_id)).size, details,
+      mufap_requested: heldOnly.length, mufap_updated: heldOnly.filter((f) => savedIds.has(f.id)).length, details,
     };
     const { data: row } = await admin.from('market_refresh_runs').update(finished).eq('id', run.id).select('*').single();
     emit({ type: 'done', run: row ?? { id: run.id, ...finished } });

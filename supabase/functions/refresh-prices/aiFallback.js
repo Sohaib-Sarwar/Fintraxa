@@ -135,7 +135,7 @@ export function printedDate(text) {
   if (m) return ymd(+m[3], +m[2], +m[1]);
   m = s.match(/(\d{1,2})(?:st|nd|rd|th)?[\s\-/]*([A-Za-z]{3,9})[\s,\-/]*(\d{2,4})/);
   if (m && monthOf(m[2])) return ymd(+m[3], monthOf(m[2]), +m[1]);
-  m = s.match(/([A-Za-z]{3,9})\.?[\s\-]*(\d{1,2})(?:st|nd|rd|th)?,?[\s\-]*(\d{4})/);
+  m = s.match(/([A-Za-z]{3,9})\.?[\s-]*(\d{1,2})(?:st|nd|rd|th)?,?[\s-]*(\d{4})/);
   if (m && monthOf(m[1])) return ymd(+m[3], monthOf(m[1]), +m[2]);
   return null;
 }

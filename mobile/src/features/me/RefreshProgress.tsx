@@ -17,13 +17,16 @@ import { dark, font, space } from '@/ui/tokens';
 
 type State = 'wait' | 'run' | 'ok' | 'part' | 'skip';
 type Step = { state: State; value?: string };
-export type Progress = { holdings: Step; stocks: Step; funds: Step; official: Step; save: Step; total: { psx: number; funds: number } };
-const KEYS = ['holdings', 'stocks', 'funds', 'official', 'save'] as const;
-const LABEL: Record<(typeof KEYS)[number], string> = { holdings: 'Holdings', stocks: 'Stocks', funds: 'Funds', official: 'Official sites', save: 'Saving' };
+export type Progress = { mcb: Step; holdings: Step; stocks: Step; funds: Step; official: Step; save: Step; total: { psx: number; funds: number } };
+const KEYS = ['mcb', 'holdings', 'stocks', 'funds', 'official', 'save'] as const;
+const LABEL: Record<(typeof KEYS)[number], string> = { mcb: 'MCB website', holdings: 'Holdings', stocks: 'Stocks', funds: 'Funds', official: 'Official sites', save: 'Saving' };
 
-export const startProgress = (): Progress => ({
-  holdings: { state: 'run' }, stocks: { state: 'wait' }, funds: { state: 'wait' }, official: { state: 'wait' }, save: { state: 'wait' }, total: { psx: 0, funds: 0 },
+/** `mcb`: the phone reads MCB's page first (ManagerPageReader) when MCB funds are held or were held. */
+export const startProgress = (mcb = false): Progress => ({
+  mcb: { state: mcb ? 'run' : 'skip' }, holdings: { state: mcb ? 'wait' : 'run' }, stocks: { state: 'wait' }, funds: { state: 'wait' }, official: { state: 'wait' }, save: { state: 'wait' }, total: { psx: 0, funds: 0 },
 });
+/** MCB's page is read (or not) on the phone: the server's checks come back as an `amc_phone` source event. */
+export const mcbRead = (p: Progress, got: boolean): Progress => ({ ...p, mcb: got ? { state: 'run' } : { state: 'skip' }, holdings: { state: 'run' } });
 
 /** One server event → the next progress state. */
 export function nextProgress(p: Progress, e: RefreshEvent): Progress {
@@ -42,16 +45,22 @@ export function nextProgress(p: Progress, e: RefreshEvent): Progress {
         const asked = e.requested ?? 0; const got = e.matched ?? 0;
         return { ...p, official: { state: 'ok', value: `${got}/${asked}` } };
       }
+      if (e.source === 'amc_phone') {
+        const n = e.matched ?? 0; const of = e.requested ?? 0;
+        return { ...p, mcb: n ? { state: n === of ? 'ok' : 'part', value: `${n}/${of}` } : { state: 'skip' } };
+      }
       if (e.source !== 'psx') return p;
       return { ...p, stocks: { state: (e.ok ?? 0) === (e.requested ?? 0) ? 'ok' : 'part', value: `${e.ok ?? 0}/${e.requested ?? 0}` } };
     case 'ai_start':
       return { ...p, official: { state: 'run' } };
     case 'saving': {
-      const done = (s: Step, n: number, total: number): Step => (s.state === 'run' ? { state: n === total ? 'ok' : 'part', value: `${n}/${total}` } : s);
+      // Saved rows also cover funds held before (refreshed for a buy-back): count up to the funds held now.
+      const done = (s: Step, n: number, total: number): Step => (s.state === 'run' ? { state: Math.min(n, total) === total ? 'ok' : 'part', value: `${Math.min(n, total)}/${total}` } : s);
       return {
         ...p, stocks: done(p.stocks, e.psx, p.total.psx), funds: done(p.funds, e.funds, p.total.funds),
         // Nothing was missing or behind: the official sites weren't needed.
         official: p.official.state === 'wait' ? { state: 'skip' } : p.official, save: { state: 'run' },
+        mcb: p.mcb.state === 'run' ? { state: 'skip' } : p.mcb,
       };
     }
     case 'done':
