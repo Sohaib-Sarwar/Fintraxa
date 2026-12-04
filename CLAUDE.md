@@ -187,7 +187,8 @@ MUFAP tables per fund → `market_refresh_save` → `psx_price_history` / `mf_na
 - Holdings come from `market_refresh_targets(user)` at every run: bought later = included, sold out = excluded.
   Funds are looked up by MUFAP's name/category for their `mufap_slug` (published funds.json), not Fintraxa's name.
 - Both SQL functions are service-role only: price tables are shared, so clients never supply prices.
-- PSX: `src/lib/psx/livePrices.js` lets a refreshed price beat the published board only when its date is newer.
+- PSX: `src/lib/psx/livePrices.js` lets a refreshed price beat the published board when its date is newer, or on the same
+  session when it was fetched after the board.
   MF: the newest-dated observation already wins. The scheduled jobs (full board) are unchanged.
 - MUFAP refusing (Cloudflare challenge) is reported as such and not retried. Funds also come from their manager's
   own price page (`source: 'amc'` in the worker; registry `AMCS` in quotes.js: UBL, Al Meezan, keyed by MUFAP's
@@ -197,7 +198,10 @@ MUFAP tables per fund → `market_refresh_save` → `psx_price_history` / `mf_na
   → `market_private.request_holdings_refresh()` → the same function with `x-cron-secret` (vault
   `snapshot_cron_secret`, checked by `snapshot_verify_cron_secret`) → everyone's holdings, run logged with
   `user_id` null / `kind = 'scheduled'` (never visible to users). `verify_jwt` is off; both paths authenticate in code.
-- Tests: `scripts/psx/refresh-prices.test.mjs`. Deploy: `npx supabase@2 functions deploy refresh-prices --no-verify-jwt --project-ref qrekpudclwesajfhrokv --use-api`.
+- Last resort (`aiFallback.js`): what every source left missing or behind is read by Gemini from the official page (PSX,
+  MUFAP, the manager's own domain), two agreeing reads + recency + plausibility; never an estimate. A saved price marks all
+  current holders dirty (`market_refresh_save`).
+- Tests: `scripts/psx/refresh-prices.test.mjs`, `scripts/psx/refresh-save-db.test.mjs`. Deploy: `npx supabase@2 functions deploy refresh-prices --no-verify-jwt --project-ref qrekpudclwesajfhrokv --use-api`.
 
 ## PSX capital gains tax (NCCPL)
 

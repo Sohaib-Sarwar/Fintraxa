@@ -30,6 +30,7 @@
  * the progress live. Plain JS, shared with the Node tests (scripts/psx/refresh-prices.test.mjs).
  */
 import { READ_VIA_AI, readManagersViaAi } from './amcReader.js';
+import { aiFallback, expectedPsxDay, expectedNavDay, AI_COOLDOWN_MS } from './aiFallback.js';
 
 export const STALE_RUN_MS = 2 * 60_000;    // a "running" row older than this was abandoned
 export const MIN_GAP_MS = 20_000;          // one refresh per user per 20 s
@@ -97,10 +98,12 @@ async function batched(quotes, list, body, key) {
  * deps: { userId (null = everyone's holdings, the scheduled run), admin (service-role client),
  *         quotes(body) → Promise<json>, emit(event), now(),
  *         mufapIndex() → Promise<Map<slug, { fund_name, category, amc, nav, repurchase_price, validity_date }>>,
- *         generate(prompt) → Promise<string> (Gemini with URL context; absent = managers behind a challenge wait) }
+ *         generate(prompt) → Promise<string> (Gemini with URL context; absent = managers behind a challenge wait),
+ *         research(prompt) → Promise<{ text, hosts }> (Gemini with URL context + Google Search: the last-resort reader of
+ *         official pages for whatever is still missing or behind, aiFallback.js; absent = no AI fallback) }
  * Returns the finished run row.
  */
-export async function refresh({ userId = null, admin, quotes, emit = () => {}, now = () => Date.now(), mufapIndex = async () => new Map(), generate = null }) {
+export async function refresh({ userId = null, admin, quotes, emit = () => {}, now = () => Date.now(), mufapIndex = async () => new Map(), generate = null, research = null }) {
   const t0 = now();
   const since = (t) => now() - t;
   const scheduled = userId === null;
@@ -202,6 +205,9 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
       return { id: f.id, name: f.name, amc: f.amc, amc_code: f.amc_code ?? null, ...(picked ?? { status: 'not_found' }) };
     });
 
+    // ── last resort: Gemini reads the official pages for whatever is still missing or behind (aiFallback.js) ──
+    const ai = await fillWithAi({ admin, userId, scheduled, research, now, emit, step, symbols, funds, psxRows, fundRows, fundResults });
+
     const tS = now();
     emit({ type: 'saving', psx: psxRows.length, funds: fundRows.length });
     const { data: saved, error: sErr } = await admin.rpc('market_refresh_save', { p_user: userId, p_psx: psxRows, p_funds: fundRows });
@@ -209,10 +215,26 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
     step('save', tS, saved);
 
     const mufapStatus = [t1Res?.status, t3Res?.status].filter(Boolean);
-    const psxOk = !symbols.length || psxRows.length === symbols.length;
-    const fundsOk = !funds.length || fundRows.length === funds.length;
+    const psxOk = !symbols.length || new Set(psxRows.map((r) => r.symbol)).size === symbols.length;
+    const fundsOk = !funds.length || new Set(fundRows.map((r) => r.fund_id)).size === funds.length;
     const status = psxOk && fundsOk ? 'ok' : (psxRows.length || fundRows.length) ? 'partial' : 'failed';
-    details.psx = (psxRes?.quotes ?? []).map((q) => ({ symbol: q.symbol, status: q.status, price: q.price ?? null, change_pct: q.change_pct ?? null, as_of: q.as_of ?? null, as_of_text: q.as_of_text ?? null }));
+    const aiQuote = new Map(ai.psx.map((q) => [q.symbol, q]));
+    const quoted = new Set((psxRes?.quotes ?? []).map((q) => String(q.symbol).toUpperCase()));
+    details.psx = [
+      ...(psxRes?.quotes ?? []).map((q) => {
+        const a = aiQuote.get(String(q.symbol).toUpperCase());
+        if (a) return { symbol: q.symbol, status: 'ok', price: a.price, change_pct: a.change_pct, as_of: a.as_of, as_of_text: 'PSX company page, read by Google AI', via: 'ai', source_url: a.source_url };
+        return { symbol: q.symbol, status: q.status, price: q.price ?? null, change_pct: q.change_pct ?? null, as_of: q.as_of ?? null, as_of_text: q.as_of_text ?? null };
+      }),
+      // The worker did not answer at all: every held symbol is still reported, read by AI or not.
+      ...symbols.filter((s) => !quoted.has(s)).map((s) => {
+        const a = aiQuote.get(s);
+        return a ? { symbol: s, status: 'ok', price: a.price, change_pct: a.change_pct, as_of: a.as_of, as_of_text: 'PSX company page, read by Google AI', via: 'ai', source_url: a.source_url }
+          : { symbol: s, status: 'unavailable', price: null, change_pct: null, as_of: null, as_of_text: null };
+      }),
+    ];
+    // Only when the model was considered (a JSON null would read as set to the cooldown query).
+    if (ai.details) details.ai = ai.details;
     details.funds = fundResults;
     details.mufap = {
       status: mufapStatus.includes('ok') ? 'ok' : mufapStatus[0] ?? (funds.length ? 'unavailable' : 'none'),
@@ -228,8 +250,8 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
 
     const finished = {
       finished_at: new Date(now()).toISOString(), status, duration_ms: since(t0),
-      psx_requested: symbols.length, psx_updated: psxRows.length,
-      mufap_requested: funds.length, mufap_updated: fundRows.length, details,
+      psx_requested: symbols.length, psx_updated: new Set(psxRows.map((r) => r.symbol)).size,
+      mufap_requested: funds.length, mufap_updated: new Set(fundRows.map((r) => r.fund_id)).size, details,
     };
     const { data: row } = await admin.from('market_refresh_runs').update(finished).eq('id', run.id).select('*').single();
     emit({ type: 'done', run: row ?? { id: run.id, ...finished } });
@@ -240,5 +262,88 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
     await admin.from('market_refresh_runs').update({ finished_at: new Date(now()).toISOString(), status: 'failed', duration_ms: since(t0), details }).eq('id', run.id);
     emit({ type: 'error', message });
     throw error;
+  }
+}
+
+/**
+ * After every other source: what is still missing, or older than the day it should be for (expectedPsxDay /
+ * expectedNavDay), and not already newer in the database (an earlier refresh), is read again by Gemini from the
+ * official pages (aiFallback.js). Accepted prices are added to psxRows / fundRows (same save, same checks in SQL) and
+ * to the fund results. One AI pass per caller per AI_COOLDOWN_MS. Never throws: the run keeps what it had.
+ * → { psx: [accepted quote], details: { … } | null }
+ */
+export async function fillWithAi({ admin, userId, scheduled, research, now, emit, step, symbols, funds, psxRows, fundRows, fundResults }) {
+  const none = { psx: [], details: null };
+  if (!research || (!symbols.length && !funds.length)) return none;
+  const tA = now();
+  try {
+    const nowMs = now();
+    const wantDay = expectedPsxDay(nowMs); const wantNav = expectedNavDay(nowMs);
+    const have = new Map();
+    for (const r of psxRows) if (!have.get(r.symbol) || r.day > have.get(r.symbol)) have.set(r.symbol, r.day);
+    let stocks = symbols.filter((s) => !have.get(s) || have.get(s) < wantDay);
+    const picked = new Map(fundResults.map((r) => [r.id, r.nav_date ?? null]));
+    let behind = funds.filter((f) => f.amc && (!picked.get(f.id) || picked.get(f.id) < wantNav));
+    if (!stocks.length && !behind.length) return none;
+
+    // What the database already has (an earlier refresh, the nightly capture): newer there = nothing to ask.
+    const lastClose = new Map();
+    if (stocks.length) {
+      const { data } = await admin.from('psx_price_history').select('symbol, price_date, close')
+        .in('symbol', stocks).order('price_date', { ascending: false }).limit(stocks.length * 6);
+      for (const r of data ?? []) if (!lastClose.has(r.symbol)) lastClose.set(r.symbol, { close: Number(r.close), date: r.price_date });
+    }
+    const lastNav = new Map();
+    if (behind.length) {
+      const { data } = await admin.from('mf_nav_history').select('fund_id, nav_date, price')
+        .in('fund_id', behind.map((f) => f.id)).is('user_id', null).order('nav_date', { ascending: false }).limit(behind.length * 6);
+      for (const r of data ?? []) if (!lastNav.has(r.fund_id)) lastNav.set(r.fund_id, { price: Number(r.price), date: r.nav_date });
+    }
+    const later = (a, b) => (!a ? b ?? null : !b ? a : a > b ? a : b);
+    stocks = stocks.filter((s) => (later(have.get(s), lastClose.get(s)?.date) ?? '') < wantDay);
+    behind = behind.filter((f) => (later(picked.get(f.id), lastNav.get(f.id)?.date) ?? '') < wantNav);
+    if (!stocks.length && !behind.length) return none;
+
+    // A double tap or a retry does not ask the model again for a while.
+    // Only runs where the model was actually asked (`groups` set) count — a skipped run does not extend the wait.
+    let recent = admin.from('market_refresh_runs').select('id').not('details->ai->groups', 'is', null)
+      .gte('requested_at', new Date(nowMs - AI_COOLDOWN_MS).toISOString());
+    recent = scheduled ? recent.is('user_id', null) : recent.eq('user_id', userId);
+    const { data: tried } = await recent.limit(1);
+    if (tried?.length) {
+      const details = { at: new Date(nowMs).toISOString(), skipped: 'cooldown', asked: { psx: stocks.length, funds: behind.length } };
+      emit({ type: 'source', source: 'ai', ...step('ai', tA, { skipped: 'cooldown' }) });
+      return { psx: [], details };
+    }
+
+    emit({ type: 'ai_start', psx: stocks, funds: behind.map((f) => f.name) });
+    const r = await aiFallback({
+      research, now: nowMs,
+      stocks: stocks.map((s) => ({ symbol: s, have: later(have.get(s), lastClose.get(s)?.date), last: lastClose.get(s) ?? null })),
+      funds: behind.map((f) => ({ name: f.mufapName, amc: f.amc, category: f.mufapCategory, have: later(picked.get(f.id), lastNav.get(f.id)?.date), last: lastNav.get(f.id) ?? null })),
+    });
+
+    for (const q of r.psx) psxRows.push({ symbol: q.symbol, day: q.as_of, close: q.price, change: q.change, change_pct: q.change_pct });
+    const fundNorm = (s) => String(s ?? '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
+    for (const row of r.funds) {
+      const f = behind.find((x) => x.amc === row.amc && fundNorm(x.mufapName) === fundNorm(row.name));
+      if (!f) continue;
+      fundRows.push({ fund_id: f.id, nav_date: row.validity_date, price: row.price, kind: 'nav', source: row.source, slug: row.source_url });
+      const i = fundResults.findIndex((x) => x.id === f.id);
+      if (i >= 0) {
+        const { status: _drop, ...base } = fundResults[i];
+        fundResults[i] = { ...base, nav_date: row.validity_date, price: row.price, kind: 'nav', nav: row.price, source: row.source, source_url: row.source_url, via: 'ai' };
+      }
+    }
+    const details = {
+      at: new Date(nowMs).toISOString(), expected: { psx: wantDay, funds: wantNav },
+      asked: { psx: stocks.length, funds: behind.length }, matched: { psx: r.psx.length, funds: r.funds.length }, groups: r.groups,
+    };
+    emit({ type: 'source', source: 'ai', ...step('ai', tA, { requested: stocks.length + behind.length, matched: r.psx.length + r.funds.length }), groups: r.groups });
+    return { psx: r.psx, details };
+  } catch (error) {
+    const message = String(error?.message ?? error).slice(0, 200);
+    emit({ type: 'source', source: 'ai', status: 'unavailable', error: message });
+    return { psx: [], details: { at: new Date(now()).toISOString(), error: message } };
   }
 }

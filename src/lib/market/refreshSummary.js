@@ -16,7 +16,8 @@ const PSX_REASON = {
   unavailable: 'PSX did not answer in time. Try again in a minute.',
 };
 
-function fundReason(f, amc) {
+function fundReason(f, amc, ai) {
+  if (ai?.groups?.some((g) => g.kind === 'fund' && g.amc === f.amc && g.status === 'ok')) return `No source has a newer price yet, Google AI included (checked ${shortAmc(f.amc)}'s website and MUFAP).`;
   const m = (amc?.managers ?? []).find((x) => x.amc === f.amc);
   if (m && m.status !== 'ok') return `${f.amc}’s website did not answer, and MUFAP has no newer price.`;
   if (f.amc && (amc?.unsupported ?? []).includes(f.amc)) return `MUFAP refused the request and ${f.amc} is not yet read directly.`;
@@ -29,6 +30,8 @@ export const shortAmc = (name) => String(name ?? '').replace(/\b(investments?|as
   .replace(/\s+/g, ' ').trim() || 'Fund manager';
 
 function fundSource(f, amc) {
+  // Read from the official page by Gemini, after every other source had nothing newer (aiFallback.js).
+  if (f.via === 'ai') return f.source === 'amc' ? `${shortAmc(f.amc)} website, read by Google AI` : 'MUFAP website, read by Google AI';
   if (f.source !== 'amc') return 'MUFAP';
   const m = (amc?.managers ?? []).find((x) => x.amc === f.amc);
   return m?.via === 'gemini_url_context' ? `${shortAmc(f.amc)} website, via Google` : `${shortAmc(f.amc)} website`;
@@ -49,16 +52,16 @@ export function refreshSummary(run) {
   const codeOf = (f) => f.amc_code ?? (d.amc?.managers ?? []).find((m) => m.amc === f.amc)?.id ?? null;
   for (const q of d.psx ?? []) {
     if (q.status === 'ok' && q.price > 0) {
-      updated.push({ kind: 'stock', name: q.symbol, symbol: q.symbol, price: Number(q.price), dp: 2, date: q.as_of ? String(q.as_of).slice(0, 10) : null, sourceShort: 'PSX', source: /screener/i.test(String(q.as_of_text ?? '')) ? 'PSX screener (all stocks page)' : 'PSX company page' });
+      updated.push({ kind: 'stock', name: q.symbol, symbol: q.symbol, price: Number(q.price), dp: 2, date: q.as_of ? String(q.as_of).slice(0, 10) : null, sourceShort: q.via === 'ai' ? 'PSX · AI' : 'PSX', source: q.via === 'ai' ? 'PSX company page, read by Google AI' : /screener/i.test(String(q.as_of_text ?? '')) ? 'PSX screener (all stocks page)' : 'PSX company page' });
     } else {
       notUpdated.push({ kind: 'stock', name: q.symbol, symbol: q.symbol, reason: PSX_REASON[q.status] ?? 'PSX gave no price for it.', short: PSX_SHORT[q.status] ?? 'No price' });
     }
   }
   for (const f of d.funds ?? []) {
     if (f.price > 0 && f.nav_date) {
-      updated.push({ kind: 'fund', name: f.name, code: codeOf(f), amc: f.amc ?? null, price: Number(f.price), dp: 4, date: f.nav_date, source: fundSource(f, d.amc), sourceShort: f.source === 'amc' ? shortAmc(f.amc) : 'MUFAP', priceKind: f.kind === 'repurchase' ? 'Repurchase' : 'NAV' });
+      updated.push({ kind: 'fund', name: f.name, code: codeOf(f), amc: f.amc ?? null, price: Number(f.price), dp: 4, date: f.nav_date, source: fundSource(f, d.amc), sourceShort: `${f.source === 'amc' ? shortAmc(f.amc) : 'MUFAP'}${f.via === 'ai' ? ' · AI' : ''}`, priceKind: f.kind === 'repurchase' ? 'Repurchase' : 'NAV' });
     } else {
-      notUpdated.push({ kind: 'fund', name: f.name, code: codeOf(f), amc: f.amc ?? null, reason: fundReason(f, d.amc), short: 'No new price' });
+      notUpdated.push({ kind: 'fund', name: f.name, code: codeOf(f), amc: f.amc ?? null, reason: fundReason(f, d.amc, d.ai), short: 'No new price' });
     }
   }
   const stocks = (d.psx ?? []).length; const funds = (d.funds ?? []).length;

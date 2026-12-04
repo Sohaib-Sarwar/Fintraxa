@@ -9,6 +9,7 @@
 // verify_jwt is off because the cron call has no JWT; both paths authenticate here.
 import { createClient } from '@supabase/supabase-js';
 import { refresh } from './handler.js';
+import { aiFallback } from './aiFallback.js';
 
 const QUOTES_URL = Deno.env.get('MARKET_QUOTES_URL') ?? 'https://pk-finance-cron.pk-microservice.workers.dev/v1/quotes';
 const FUNDS_URL = Deno.env.get('MARKET_FUNDS_URL') ?? 'https://sohaib-sarwar.github.io/PSX-MUFAP-MicroService/api/mufap/funds.json';
@@ -64,19 +65,84 @@ async function mufapIndex() {
 const GEMINI_KEY = Deno.env.get('GEMINI_API_KEY') ?? '';
 const GEMINI_MODEL = Deno.env.get('GEMINI_MODEL') ?? 'gemini-3.5-flash-lite';
 async function generate(prompt: string): Promise<string> {
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY },
-    body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], tools: [{ url_context: {} }], generationConfig: { temperature: 0 } }),
-    signal: AbortSignal.timeout(45_000),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`Gemini ${res.status}: ${String(body?.error?.message ?? '').slice(0, 160)}`);
-  const meta = body?.candidates?.[0]?.urlContextMetadata?.urlMetadata ?? [];
-  if (meta.length && !meta.some((m: { urlRetrievalStatus?: string }) => m.urlRetrievalStatus === 'URL_RETRIEVAL_STATUS_SUCCESS')) throw new Error('The page could not be read.');
-  return (body?.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? '').join('');
+  let last: Error | null = null;
+  // The lite model first; the full one when the lite one is overloaded (503) — not on a 429 (the key's quota is shared).
+  for (const model of [...new Set([GEMINI_MODEL, 'gemini-3.5-flash'])]) {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], tools: [{ url_context: {} }], generationConfig: { temperature: 0 } }),
+      signal: AbortSignal.timeout(45_000),
+    }).catch((e) => { last = e as Error; return null; });
+    if (!res) continue;
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      last = new Error(`Gemini ${res.status}: ${String(body?.error?.message ?? '').slice(0, 160)}`);
+      if (res.status === 429) break;
+      continue;
+    }
+    const meta = body?.candidates?.[0]?.urlContextMetadata?.urlMetadata ?? [];
+    if (meta.length && !meta.some((m: { urlRetrievalStatus?: string }) => m.urlRetrievalStatus === 'URL_RETRIEVAL_STATUS_SUCCESS')) throw new Error('The page could not be read.');
+    return (body?.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? '').join('');
+  }
+  throw last ?? new Error('Gemini did not answer.');
 }
 const aiReader = GEMINI_KEY ? generate : null;
+
+/**
+ * The last-resort reader (aiFallback.js): Gemini with URL context AND Google Search, so it can open PSX's company pages,
+ * a manager's price page or MUFAP's table, and find a manager's page it is not given. Returns the text and the hosts it
+ * actually read (url-context retrievals) or cited (search sources), which aiFallback checks against the official domains.
+ * Attempts, in order: the lite model with both tools; on a 503 (overloaded) the full model; on a 429 with Google Search
+ * (its grounding quota is separate and smaller: seen 2026-12-04, URL-context calls fine, search ones 429) the same model
+ * with URL context only — every prompt names the official page (PSX company page, manager's page, MUFAP's table). A 429
+ * with URL context only is the key's own quota: stop.
+ */
+const RESEARCH_MODELS = [...new Set([GEMINI_MODEL, 'gemini-3.5-flash'])];
+const hostOf = (u: string) => { try { return new URL(u).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; } };
+async function research(prompt: string): Promise<{ text: string; hosts: string[] }> {
+  let last: Error | null = null;
+  let search = true;
+  for (let i = 0; i < RESEARCH_MODELS.length; i++) {
+    const model = RESEARCH_MODELS[i];
+    const tools = search ? [{ url_context: {} }, { google_search: {} }] : [{ url_context: {} }];
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], tools, generationConfig: { temperature: 0 } }),
+      signal: AbortSignal.timeout(40_000),
+    }).catch((e) => { last = e as Error; return null; });
+    if (!res) continue;
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      last = new Error(`Gemini ${res.status}: ${String(body?.error?.message ?? '').slice(0, 160)}`);
+      if (res.status === 429) {
+        if (!search) break;
+        search = false; i--; // same model, URL context only
+      }
+      continue;
+    }
+    const cand = body?.candidates?.[0] ?? {};
+    const hosts = new Set<string>();
+    const meta = cand?.urlContextMetadata?.urlMetadata ?? [];
+    for (const m of meta) {
+      if (m?.urlRetrievalStatus === 'URL_RETRIEVAL_STATUS_SUCCESS') hosts.add(hostOf(m.retrievedUrl ?? ''));
+    }
+    for (const c of cand?.groundingMetadata?.groundingChunks ?? []) {
+      const t = String(c?.web?.title ?? '').toLowerCase().replace(/^www\./, '');
+      if (/^[a-z0-9.-]+\.[a-z]{2,}$/.test(t)) hosts.add(t);
+      const h = hostOf(c?.web?.uri ?? '');
+      if (h && !h.endsWith('vertexaisearch.cloud.google.com')) hosts.add(h);
+    }
+    hosts.delete('');
+    // Nothing read and nothing cited: whatever it answered came from no page.
+    if (!hosts.size && (meta.length || !search)) throw new Error('The official page could not be read.');
+    const text = (cand?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? '').join('');
+    return { text, hosts: [...hosts] };
+  }
+  throw last ?? new Error('Gemini did not answer.');
+}
+const aiResearch = GEMINI_KEY ? research : null;
 
 Deno.serve(async (req) => {
   const base = cors(req.headers.get('origin'));
@@ -92,8 +158,23 @@ Deno.serve(async (req) => {
   if (cronSecret) {
     const { data: ok } = await admin.rpc('snapshot_verify_cron_secret', { p_secret: cronSecret });
     if (ok !== true) return new Response(JSON.stringify({ error: 'Not allowed' }), { status: 401, headers: jsonHeaders });
+    // Health check of the AI fallback (operators only: cron secret): read a few given prices through the same checks,
+    // save nothing, and show what the model read and from where. Body: { probe: 'ai', stocks: [sym], funds: [{ name, amc, category }] }.
+    const body = await req.json().catch(() => ({}));
+    if (body?.probe === 'ai') {
+      if (!aiResearch) return new Response(JSON.stringify({ error: 'No GEMINI_API_KEY' }), { status: 503, headers: jsonHeaders });
+      const reads: unknown[] = [];
+      const traced = async (prompt: string) => { const r = await research(prompt); reads.push({ hosts: r.hosts, text: r.text.slice(0, 600) }); return r; };
+      const t = Date.now();
+      const result = await aiFallback({
+        research: traced, now: t,
+        stocks: (body.stocks ?? []).slice(0, 3).map((s: string) => ({ symbol: String(s).toUpperCase(), have: null, last: null })),
+        funds: (body.funds ?? []).slice(0, 3).map((f: { name: string; amc: string; category?: string }) => ({ name: f.name, amc: f.amc, category: f.category ?? '', have: null, last: null })),
+      });
+      return new Response(JSON.stringify({ ms: Date.now() - t, result, reads }), { headers: jsonHeaders });
+    }
     try {
-      const run = await refresh({ userId: null, admin, quotes, mufapIndex, generate: aiReader });
+      const run = await refresh({ userId: null, admin, quotes, mufapIndex, generate: aiReader, research: aiResearch });
       return new Response(JSON.stringify({ id: run?.id, status: run?.status, psx: run?.psx_updated, funds: run?.mufap_updated, ms: run?.duration_ms }), { headers: jsonHeaders });
     } catch (err) {
       const status = (err as { status?: number })?.status === 429 ? 429 : 500;
@@ -115,7 +196,7 @@ Deno.serve(async (req) => {
     async start(controller) {
       const emit = (event: unknown) => controller.enqueue(enc.encode(`${JSON.stringify(event)}\n`));
       try {
-        await refresh({ userId: auth.user.id, admin, quotes, emit, mufapIndex, generate: aiReader });
+        await refresh({ userId: auth.user.id, admin, quotes, emit, mufapIndex, generate: aiReader, research: aiResearch });
       } catch (err) {
         const status = (err as { status?: number })?.status;
         if (status === 429) emit({ type: 'busy', message: String((err as Error).message) });

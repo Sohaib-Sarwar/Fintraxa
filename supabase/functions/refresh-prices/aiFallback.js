@@ -1,0 +1,262 @@
+/**
+ * The last line of defence for held prices (owner, 2026-12-04: "if MUFAP, PSX, the microservice or the manager's site
+ * isn't listing the latest price, use the Gemini key to fetch it from the official source — we can't rely on one thing").
+ *
+ * It runs after every other source of a refresh (worker PSX pages + /screener, MUFAP tab 1/3, the managers' pages, the
+ * published MUFAP file). Only what is still missing or behind is asked:
+ *   - a held stock with no price, or a price older than the session it should be for;
+ *   - a held fund with no price, or a NAV older than the last business day it should be for.
+ * Gemini then reads the OFFICIAL source itself — PSX's company page (dps.psx.com.pk), the fund manager's own website or
+ * MUFAP — through its URL-context tool, with Google Search to find a manager's price page. AI never estimates; a price
+ * is kept only when:
+ *   - two independent reads give exactly the same price and date;
+ *   - the page it came from is official (PSX / MUFAP / that manager's own domain) and Gemini actually read or cited it;
+ *   - the date is recent (a stock: within 7 days, not after today; a fund: within 10 days, at most 5 ahead — money
+ *     market NAVs are forward-dated) and newer than what the other sources gave;
+ *   - the figure is plausible against the last price on file (a stock: within PSX's daily limit, a fund: 5% money
+ *     market / 15% others).
+ * Plain JS, shared with the Node tests (scripts/psx/refresh-prices.test.mjs).
+ */
+
+const DAY = 86_400_000;
+const PKT = 5 * 3_600_000;
+
+/** Official websites of the fund managers (MUFAP's names). A fund's price is accepted only from these or MUFAP. */
+export const MANAGER_SITES = {
+  'UBL Fund Managers Limited': { domains: ['ublfunds.com.pk', 'ublfunds.com'], page: 'https://www.ublfunds.com.pk/resources-tools/fund-performance-tools/latest-fund-prices/' },
+  'Al Meezan Investment Management Limited': { domains: ['almeezangroup.com'], page: 'https://www.almeezangroup.com/fund-prices/' },
+  'MCB Investment Management Limited': { domains: ['mcbfunds.com'], page: 'https://www.mcbfunds.com/daily-funds-mobile/' },
+  'NBP Fund Management Limited': { domains: ['nbpfunds.com'], page: 'https://www.nbpfunds.com/fund-prices/fund-nav-view/' },
+  'Atlas Asset Management Limited': { domains: ['atlasfunds.com.pk'], page: 'https://www.atlasfunds.com.pk/' },
+  'HBL Asset Management Limited': { domains: ['hblasset.com'] },
+  'ABL Asset Management Company Limited': { domains: ['ablfunds.com'] },
+  'Alfalah Asset Management Limited': { domains: ['alfalahamc.com'] },
+  'JS Investments Limited': { domains: ['jsil.com'] },
+  'Faysal Asset Management Limited': { domains: ['faysalfunds.com'] },
+  'National Investment Trust Limited': { domains: ['nit.com.pk'] },
+  'Lakson Investments Limited': { domains: ['li.com.pk'] },
+  'AWT Investments Limited': { domains: ['awtinvestments.com'] },
+  'AL Habib Asset Management Limited': { domains: ['alhabibfunds.com'] },
+  '786 Investments Limited': { domains: ['786investments.com'] },
+  'Mahaana Wealth Limited': { domains: ['mahaana.com'] },
+  'AKD Investment Management Limited': { domains: ['akdinvestment.com'] },
+  'Pak-Qatar Asset Management Company Limited': { domains: ['pqamc.com'] },
+};
+export const MUFAP_DOMAINS = ['mufap.com.pk'];
+export const PSX_DOMAINS = ['dps.psx.com.pk', 'psx.com.pk'];
+export const MUFAP_PAGE = 'https://www.mufap.com.pk/Industry/IndustryStatDaily?tab=1';
+
+/** Limits per run, so a bad day costs a bounded number of model calls (each group is read twice). */
+export const AI_MAX_FUND_GROUPS = 6;
+export const AI_MAX_PSX_GROUPS = 3;
+export const AI_PSX_GROUP = 8;
+export const AI_FUND_GROUP = 8;
+/** The same caller does not ask the model again within this window (a double tap, a retry). */
+export const AI_COOLDOWN_MS = 10 * 60_000;
+
+const norm = (s) => String(s ?? '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
+const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+const chunks = (list, n) => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, i * n + n));
+const isWeekend = (iso) => { const d = new Date(`${iso}T00:00:00Z`).getUTCDay(); return d === 0 || d === 6; };
+const prevWeekday = (iso) => { let t = Date.parse(`${iso}T00:00:00Z`) - DAY; while (isWeekend(isoDay(t))) t -= DAY; return isoDay(t); };
+const lastWeekday = (iso) => (isWeekend(iso) ? prevWeekday(iso) : iso);
+
+/**
+ * The trading day a held stock's price should be for, now (PKT): today from 09:45 on a weekday, else the weekday
+ * before. Weekends only — on a PSX holiday the model is asked and finds nothing newer, which costs a call, not a price.
+ */
+export function expectedPsxDay(nowMs) {
+  const t = nowMs + PKT;
+  const today = isoDay(t);
+  const mins = new Date(t).getUTCHours() * 60 + new Date(t).getUTCMinutes();
+  if (!isWeekend(today) && mins >= 9 * 60 + 45) return today;
+  return prevWeekday(today);
+}
+
+/**
+ * The NAV date a fund should have reached, now (PKT): managers post a working day's NAV in its evening, so after 21:00
+ * that day (or the last weekday before a weekend), before 21:00 the weekday before. Money-market NAVs are dated ahead,
+ * so they are never "behind" by this rule.
+ */
+export function expectedNavDay(nowMs) {
+  const t = nowMs + PKT;
+  const today = isoDay(t);
+  const hour = new Date(t).getUTCHours();
+  if (isWeekend(today)) return lastWeekday(today);
+  return hour >= 21 ? today : prevWeekday(today);
+}
+
+/** The host a URL names, lower case, without "www."; '' when it is not a URL. */
+export function hostOf(url) {
+  try { return new URL(String(url)).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; }
+}
+const onDomain = (host, domains) => !!host && domains.some((d) => host === d || host.endsWith(`.${d}`));
+
+/** The JSON object in a model answer (it may be wrapped in a ```json fence or prose). */
+export function parseJson(text) {
+  const s = String(text ?? '');
+  const i = s.indexOf('{'); const j = s.lastIndexOf('}');
+  if (i < 0 || j <= i) return null;
+  try { return JSON.parse(s.slice(i, j + 1)); } catch { return null; }
+}
+
+export function psxPrompt(symbols) {
+  return [
+    'You are reading official Pakistan Stock Exchange (PSX) data. Open each page below (PSX\'s own data portal) and read the',
+    'quote at the top: the current / last price, the change in rupees, the change in percent, and the date and time the page',
+    'shows that price for.',
+    ...symbols.map((s) => `- ${s}: https://dps.psx.com.pk/company/${encodeURIComponent(s)}`),
+    'Copy exactly what the page prints. Do not use any other website, do not calculate, round or estimate. If a page could not',
+    'be opened or shows no price, use null for that symbol.',
+    'Answer with JSON only, no prose, exactly: {"quotes": [{"symbol": "<symbol>", "price": <number|null>, "change": <number|null>,',
+    '"change_pct": <number|null>, "date": "YYYY-MM-DD"|null, "source_url": "<the page you read>"}]}',
+  ].join('\n');
+}
+
+export function fundPrompt(amc, names, site) {
+  const where = [
+    site?.page ? `the manager's official price page ${site.page}` : null,
+    site?.domains?.length ? `the manager's own website (${site.domains.join(', ')})` : null,
+    `MUFAP's official daily NAV table ${MUFAP_PAGE}`,
+  ].filter(Boolean);
+  return [
+    `Find the latest officially published NAV (net asset value per unit, in PKR) of these Pakistani mutual funds managed by ${amc}.`,
+    `Use ONLY official sources: ${where.join('; or ')}. Use Google Search only to find the official page, then open it.`,
+    'For each fund copy exactly the NAV the official page prints and the date that NAV applies to (its validity / price date),',
+    'and give the exact URL of the official page you read it from. Do not use news sites, blogs or aggregators. Do not',
+    'calculate, round or estimate. If you cannot find a fund on an official page, use null for it.',
+    'Funds:',
+    ...names.map((n, i) => `${i + 1}. ${n}`),
+    'Answer with JSON only, no prose, exactly: {"funds": [{"fund": "<name as listed above>", "nav": <number|null>,',
+    '"date": "YYYY-MM-DD"|null, "source_url": "<official page URL>"}]}',
+  ].join('\n');
+}
+
+/** Did the model actually read or cite this host (url-context retrievals, search citations)? Unknown = trust the domain check. */
+const sawHost = (hosts, host) => !hosts?.length || hosts.some((h) => h === host || h.endsWith(`.${host}`) || host.endsWith(`.${h}`));
+
+/**
+ * Two PSX reads → accepted quotes. `last`: Map<symbol, { close, date }> of the last close on file;
+ * `after`: Map<symbol, 'YYYY-MM-DD'> the date the other sources reached (a price must be newer, or fill a gap).
+ */
+export function acceptPsx(a, b, symbols, { today, last = new Map(), after = new Map() } = {}) {
+  if (!Array.isArray(a?.json?.quotes) || !Array.isArray(b?.json?.quotes)) return [];
+  const pick = (r, s) => r.json.quotes.find((q) => String(q?.symbol ?? '').toUpperCase() === s);
+  const t = Date.parse(today);
+  const out = [];
+  for (const symbol of symbols) {
+    const x = pick(a, symbol); const y = pick(b, symbol);
+    const price = Number(x?.price); const date = x?.date;
+    if (!(price > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(String(date ?? ''))) continue;
+    if (Number(y?.price) !== price || y?.date !== date) continue;
+    const age = (t - Date.parse(date)) / DAY;
+    if (age < 0 || age > 7) continue;
+    if (after.get(symbol) && date <= after.get(symbol)) continue;
+    const host = hostOf(x?.source_url) || 'dps.psx.com.pk';
+    if (!onDomain(host, PSX_DOMAINS) || !(sawHost(a.hosts, host) || sawHost(b.hosts, host))) continue;
+    const prev = last.get(symbol);
+    if (prev?.close > 0) {
+      // PSX's daily limit is 10% (or Rs 1 on cheap shares); a few days apart allows more.
+      const gap = prev.date ? Math.max(1, Math.round((Date.parse(date) - Date.parse(prev.date)) / DAY)) : 1;
+      const band = Math.min(0.11 * gap, 0.35);
+      if (Math.abs(price - prev.close) > Math.max(prev.close * band, 1.05 * gap)) continue;
+    }
+    const change = Number.isFinite(Number(x?.change)) && x?.change !== null ? Number(x.change) : null;
+    const pct = Number.isFinite(Number(x?.change_pct)) && x?.change_pct !== null ? Number(x.change_pct) : null;
+    out.push({ symbol, price, change, change_pct: pct, as_of: date, source_url: `https://dps.psx.com.pk/company/${encodeURIComponent(symbol)}` });
+  }
+  return out;
+}
+
+/**
+ * Two fund reads → accepted NAVs. `last`: Map<normalised name, { price, category }>; `after`: Map<normalised name, date>.
+ */
+export function acceptFunds(a, b, names, amc, { today, last = new Map(), after = new Map() } = {}) {
+  if (!Array.isArray(a?.json?.funds) || !Array.isArray(b?.json?.funds)) return [];
+  const pick = (r, n) => r.json.funds.find((f) => norm(f?.fund) === norm(n));
+  const allowed = [...(MANAGER_SITES[amc]?.domains ?? []), ...MUFAP_DOMAINS];
+  const t = Date.parse(today);
+  const out = [];
+  for (const name of names) {
+    const x = pick(a, name); const y = pick(b, name);
+    const nav = Number(x?.nav); const date = x?.date;
+    if (!(nav > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(String(date ?? ''))) continue;
+    if (Number(y?.nav) !== nav || y?.date !== date) continue;
+    const age = (t - Date.parse(date)) / DAY;
+    if (age > 10 || age < -5) continue;
+    if (after.get(norm(name)) && date <= after.get(norm(name))) continue;
+    const host = hostOf(x?.source_url);
+    if (!onDomain(host, allowed) || !(sawHost(a.hosts, host) || sawHost(b.hosts, host))) continue;
+    const prev = last.get(norm(name));
+    if (prev?.price > 0) {
+      const band = /money market|cash|liquid/i.test(`${prev.category ?? ''} ${name}`) ? 0.05 : 0.15;
+      if (Math.abs(nav - prev.price) / prev.price > band) continue;
+    }
+    out.push({ name, amc, validity_date: date, price: nav, kind: 'nav', nav, source: onDomain(host, MUFAP_DOMAINS) ? 'mufap' : 'amc', source_url: String(x.source_url).slice(0, 300) });
+  }
+  return out;
+}
+
+/** One question asked twice, in parallel → [{ json, hosts }, { json, hosts }]; a failed read becomes null. */
+async function twice(research, prompt) {
+  const one = async () => {
+    const r = await research(prompt);
+    return { json: parseJson(r?.text), hosts: (r?.hosts ?? []).map((h) => String(h).toLowerCase().replace(/^www\./, '')) };
+  };
+  return Promise.all([one(), one()]);
+}
+
+/**
+ * What the other sources left missing or behind → read again through Gemini.
+ *   stocks: [{ symbol, have: 'YYYY-MM-DD'|null, last: { close, date }|null }]
+ *   funds:  [{ name, amc, category, have, last: { price }|null }]
+ *   research(prompt) → Promise<{ text, hosts }>   (index.ts: Gemini with URL context + Google Search)
+ * → { psx: [quote], funds: [row], groups: [{ kind, amc?, symbols?/names?, status, matched, error? }] }
+ */
+export async function aiFallback({ stocks = [], funds = [], research, now = Date.now() }) {
+  const result = { psx: [], funds: [], groups: [] };
+  if (!research || (!stocks.length && !funds.length)) return result;
+  const today = isoDay(now + PKT);
+  const jobs = [];
+
+  for (const group of chunks(stocks, AI_PSX_GROUP).slice(0, AI_MAX_PSX_GROUPS)) {
+    const symbols = group.map((s) => s.symbol);
+    jobs.push((async () => {
+      try {
+        const [a, b] = await twice(research, psxPrompt(symbols));
+        const ok = acceptPsx(a, b, symbols, {
+          today,
+          last: new Map(group.filter((s) => s.last).map((s) => [s.symbol, s.last])),
+          after: new Map(group.filter((s) => s.have).map((s) => [s.symbol, s.have])),
+        });
+        result.psx.push(...ok);
+        result.groups.push({ kind: 'psx', symbols, status: 'ok', matched: ok.length });
+      } catch (error) {
+        result.groups.push({ kind: 'psx', symbols, status: 'unavailable', matched: 0, error: String(error?.message ?? error).slice(0, 200) });
+      }
+    })());
+  }
+
+  const byAmc = new Map();
+  for (const f of funds) if (f.amc) byAmc.set(f.amc, [...(byAmc.get(f.amc) ?? []), f]);
+  const fundGroups = [...byAmc].flatMap(([amc, list]) => chunks(list, AI_FUND_GROUP).map((g) => [amc, g])).slice(0, AI_MAX_FUND_GROUPS);
+  for (const [amc, group] of fundGroups) {
+    const names = group.map((f) => f.name);
+    jobs.push((async () => {
+      try {
+        const [a, b] = await twice(research, fundPrompt(amc, names, MANAGER_SITES[amc]));
+        const ok = acceptFunds(a, b, names, amc, {
+          today,
+          last: new Map(group.filter((f) => f.last).map((f) => [norm(f.name), { price: f.last.price, category: f.category }])),
+          after: new Map(group.filter((f) => f.have).map((f) => [norm(f.name), f.have])),
+        });
+        result.funds.push(...ok);
+        result.groups.push({ kind: 'fund', amc, names, status: 'ok', matched: ok.length });
+      } catch (error) {
+        result.groups.push({ kind: 'fund', amc, names, status: 'unavailable', matched: 0, error: String(error?.message ?? error).slice(0, 200) });
+      }
+    })());
+  }
+  await Promise.all(jobs);
+  return result;
+}

@@ -258,7 +258,7 @@ function computePosition(key, list, compsByEntry, price, ctx) {
   let priceInfo = null;
   if (price) {
     const age = Math.round((Date.parse(ctx.today) - Date.parse(price.date)) / 86_400_000);
-    priceInfo = { value: new Decimal(price.price), date: price.date, source: price.source, kind: price.kind ?? 'nav', fetchedAt: price.fetched_at ?? null, ageDays: age, stale: age > ctx.staleDays };
+    priceInfo = { value: new Decimal(price.price), date: price.date, source: price.source, kind: price.kind ?? 'nav', fetchedAt: price.seen_at ?? price.fetched_at ?? null, ageDays: age, stale: age > ctx.staleDays };
     marketValue = units.gt(0) ? units.times(price.price) : ZERO;
     unrealized = costKnown ? marketValue.minus(costOpen) : null;
   } else if (units.lte(DUST_UNITS)) {

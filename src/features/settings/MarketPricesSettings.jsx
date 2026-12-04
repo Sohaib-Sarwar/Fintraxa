@@ -19,6 +19,7 @@ const STEPS = [
   { id: 'mufap_tab3', label: 'MUFAP prices' },
   { id: 'amc', label: 'Fund managers' },
   { id: 'amc_ai', label: 'Fund managers behind a bot check' },
+  { id: 'ai', label: 'Official pages via Google AI (last resort)' },
   { id: 'save', label: 'Saving and updating pages' },
 ];
 
@@ -44,11 +45,18 @@ function reducer(s, a) {
       steps.mufap_tab3 = a.funds.length ? { state: 'active' } : { state: 'skip', note: 'No funds held' };
       steps.amc = a.funds.length ? { state: 'active' } : { state: 'skip', note: 'No funds held' };
       steps.amc_ai = a.funds.length ? { state: 'active' } : { state: 'skip', note: 'No funds held' };
+      // Asked only for what every other source left missing or behind; "Not needed" otherwise (see done).
+      steps.ai = a.psx.length || a.funds.length ? { state: 'active' } : { state: 'skip', note: 'Nothing held' };
       return { ...s, steps };
     }
     case 'source': {
       if (a.source === 'psx') {
         return { ...s, steps: set('psx', { state: a.ok === a.requested ? 'ok' : 'warn', ms: a.ms, note: `${a.ok} of ${a.requested} updated` }) };
+      }
+      if (a.source === 'ai') {
+        if (a.skipped === 'cooldown') return { ...s, steps: set('ai', { state: 'skip', ms: a.ms, note: 'Asked a few minutes ago; not asked again yet' }) };
+        if (a.status === 'unavailable') return { ...s, steps: set('ai', { state: 'warn', ms: a.ms, note: 'Google AI did not answer' }) };
+        return { ...s, steps: set('ai', { state: (a.matched ?? 0) > 0 ? 'ok' : 'warn', ms: a.ms, note: `${a.matched ?? 0} of ${a.requested ?? 0} read from PSX, MUFAP or the manager’s own page` }) };
       }
       if (a.source === 'amc_ai') {
         const m = (a.managers ?? [])[0];

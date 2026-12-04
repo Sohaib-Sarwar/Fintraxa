@@ -5,7 +5,8 @@
  * (Edge Function refresh-prices) fetches the user's held symbols straight from PSX and stores
  * them in psx_price_history under PSX's own "as of" date. Where that date is newer than the
  * board's session, the stored price replaces the board's for that symbol, so every page that
- * values holdings (usePsxPortfolio) moves with it. Same date: the board wins.
+ * values holdings (usePsxPortfolio) moves with it. Same date: whichever was fetched later
+ * (owner, 2026-12-04: the latest timestamp must win); the board when a time is unknown.
  *
  * live:     symbol → board record ({ current, change, change_pct, … })
  * history:  symbol → [{ date, close, change?, change_pct? }], oldest first
@@ -21,7 +22,13 @@ export function preferNewerPrices(live, history, boardAsOf, boardFetchedAt = nul
   for (const [symbol, list] of Object.entries(history ?? {})) {
     const last = list?.[list.length - 1];
     if (!last || !(Number(last.close) > 0)) continue;
-    if (boardAsOf && last.date <= boardAsOf) continue;
+    if (boardAsOf && last.date < boardAsOf) continue;
+    // Same session: the later fetch wins (a refresh after the board was published, e.g. a correction or the close
+    // read after an intraday board); the board otherwise, and always when either time is unknown.
+    if (boardAsOf && last.date === boardAsOf && out[symbol]?.current) {
+      const later = last.captured_at && boardFetchedAt && Date.parse(last.captured_at) > Date.parse(boardFetchedAt);
+      if (!later) continue;
+    }
     if (!boardAsOf && out[symbol]?.current) continue;
     out[symbol] = {
       ...(out[symbol] ?? { symbol }),
