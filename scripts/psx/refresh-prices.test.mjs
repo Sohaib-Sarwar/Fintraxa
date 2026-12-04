@@ -484,3 +484,63 @@ test('daily allowance: each AI pass takes one unit; used up = no AI call, report
   assert.equal(calls, 2, 'no call once the allowance is used up');
   assert.equal(out.details.ai.skipped, 'daily_limit');
 });
+
+test('phone page: MCB NAV from the table by its NAV column (not offer/redemption), or from the text, day-first dates', async () => {
+  const { matchPhonePage, pageDate } = await import('../../supabase/functions/refresh-prices/phonePage.js');
+  const funds = [{ name: 'Alhamra Cash Management Optimizer', amc: MCB, category: 'Shariah Compliant Money Market' }, { name: 'MCB Cash Management Optimizer', amc: MCB, category: 'Money Market' }];
+  const last = new Map([['alhamracashmanagementoptimizer', { price: 105.1965 }], ['mcbcashmanagementoptimizer', { price: 107.2741 }]]);
+  const url = 'https://www.mcbfunds.com/daily-funds-mobile/';
+  const tables = [[
+    ['Fund Name', 'Validity Date', 'Offer Price', 'Redemption Price', 'NAV'],
+    ['Alhamra Cash Management Optimizer', '07-Dec-2026', '105.9000', '105.2861', '105.2861'],
+    ['MCB Cash Management Optimizer', '07-12-2026', '107.9', '107.3050', '107.3050'],
+  ]];
+  const a = matchPhonePage({ url, title: 'Daily Fund Prices', tables, text: '' }, funds, { today: '2026-12-04', last });
+  assert.deepEqual(a.rows.map((r) => [r.name, r.validity_date, r.price]), [['Alhamra Cash Management Optimizer', '2026-12-07', 105.2861], ['MCB Cash Management Optimizer', '2026-12-07', 107.305]]);
+  // Cards, no table: "NAV" labelled number after the name; one page date.
+  const text = 'Daily Prices as on 07-Dec-2026  Alhamra Cash Management Optimizer  Offer 105.9 NAV 105.2861  MCB Cash Management Optimizer NAV: 107.3050';
+  const b = matchPhonePage({ url, title: '', tables: [], text }, funds, { today: '2026-12-04', last });
+  assert.deepEqual(b.rows.map((r) => [r.validity_date, r.price]), [['2026-12-07', 105.2861], ['2026-12-07', 107.305]]);
+  assert.equal(pageDate('NAV as on 04-12-2026'), '2026-12-04');
+  // Implausible (beyond 5% for money market), another host, or the bot check page: nothing kept.
+  const c = matchPhonePage({ url, tables: [[['Fund', 'NAV', 'Date'], ['Alhamra Cash Management Optimizer', '125.1', '07-Dec-2026']]], text: '' }, funds, { today: '2026-12-04', last });
+  assert.equal(c.rows.length, 0);
+  assert.equal(matchPhonePage({ url: 'https://evil.example/', tables, text: '' }, funds, { today: '2026-12-04', last }).rows.length, 0);
+  assert.equal(matchPhonePage({ url, title: 'Just a moment...', tables: [], text: '' }, funds, { today: '2026-12-04', last }).status, 'unavailable');
+});
+
+test('refresh: the phone\'s read of MCB\'s page is saved, and Gemini is not asked for those funds', async () => {
+  const admin = fakeAdmin({ targets: { psx: [], funds: [cmop] }, tables: { mf_nav_history: [{ fund_id: 'm1', nav_date: '2026-12-04', price: '105.1965' }] } });
+  const index = new Map([[cmop.slug, { fund_name: cmop.name, category: cmop.category, amc: MCB, nav: 105.1965, validity_date: '2026-12-04' }]]);
+  let calls = 0;
+  const generate = async () => { calls += 1; return '{}'; };
+  const page = { url: 'https://www.mcbfunds.com/daily-funds-mobile/', title: 'Daily Fund Prices', text: '', tables: [[['Fund Name', 'NAV', 'Date'], ['Alhamra Cash Management Optimizer', '105.2861', '07-Dec-2026']]] };
+  const events = [];
+  const run = await refresh({ userId: 'u1', admin, quotes: async () => ({ status: 'blocked', funds: [] }), generate, page, mufapIndex: async () => index, now: fri2230, emit: (e) => events.push(e) });
+  assert.equal(calls, 0, 'the phone read it: no Gemini call');
+  assert.deepEqual(admin.saved[0].p_funds.map((r) => [r.nav_date, r.price, r.source]), [['2026-12-07', 105.2861, 'amc']]);
+  assert.ok(events.some((e) => e.source === 'amc_phone' && e.matched === 1));
+  assert.ok(run.details.amc.managers.some((m) => m.via === 'phone' && m.matched === 1));
+});
+
+test('funds held before are refreshed too; status and AI cover held funds only', async () => {
+  const old = { id: 'h1', name: 'Atlas Islamic Money Market Fund', category: 'Shariah Compliant Money Market', slug: 'atlas-islamic-money-market-fund', amc_name: 'Atlas Asset Management Limited', held: false };
+  const admin = fakeAdmin({ targets: { psx: [], funds: [old] } });
+  let asked = 0;
+  const research = async () => { asked += 1; return { text: '{}', hosts: [] }; };
+  const quotes = async (b) => (b.source === 'amc' ? { status: 'ok', funds: [{ name: old.name, amc: old.amc_name, price: 531.952, validity_date: '2026-12-04', kind: 'nav' }] } : { status: 'blocked', funds: [] });
+  const run = await refresh({ userId: 'u1', admin, quotes, research, now: fri2230 });
+  assert.deepEqual(admin.saved[0].p_funds.map((r) => [r.fund_id, r.nav_date, r.price]), [['h1', '2026-12-04', 531.952]]);
+  assert.equal(asked, 0, 'no AI for a fund not held');
+  assert.equal(run.status, 'ok');
+  assert.equal(run.mufap_requested, 0);
+  assert.equal(run.details.funds[0].held, false);
+});
+
+test('phone page: MCB\'s own layout (Fund Name | Date | NAV)', async () => {
+  const { matchPhonePage } = await import('../../supabase/functions/refresh-prices/phonePage.js');
+  const funds = [{ name: 'Alhamra Cash Management Optimizer', amc: MCB, category: 'Shariah Compliant Money Market' }];
+  const tables = [[['Fund Name', 'Date', 'NAV'], ['Alhamra Cash Management Optimizer', '07-Dec-2026', '105.2861'], ['Alhamra Islamic Cash Fund', '07-Dec-2026', '101.5']]];
+  const r = matchPhonePage({ url: 'https://www.mcbfunds.com/daily-funds-mobile/', title: 'Daily Funds', tables, text: '' }, funds, { today: '2026-12-04', last: new Map([['alhamracashmanagementoptimizer', { price: 105.1965 }]]) });
+  assert.deepEqual(r.rows.map((x) => [x.validity_date, x.price]), [['2026-12-07', 105.2861]]);
+});

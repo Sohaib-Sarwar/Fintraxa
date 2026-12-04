@@ -10,7 +10,8 @@ import { useSavePrefs } from '@/data/mutations';
 import { useAvatarUrl, useProfile, useUid } from '@/data/queries';
 import { useAvatarUpload, useSaveProfile, validateProfile } from '@/features/me/avatar';
 import { RefreshChooser } from '@/features/me/RefreshChooser';
-import { RefreshProgress, nextProgress, startProgress, type Progress } from '@/features/me/RefreshProgress';
+import { ManagerPageReader } from '@/features/me/ManagerPageReader';
+import { RefreshProgress, mcbRead, nextProgress, startProgress, type Progress } from '@/features/me/RefreshProgress';
 import { RefreshReport } from '@/features/me/RefreshReport';
 import { designOf } from '@/features/today/cardDesigns';
 import { holdSession } from '@/lib/activity';
@@ -18,7 +19,7 @@ import { authMessage, firstName, lockNow, signIn, signOut, signOutEverywhere, us
 import { bioLoginHint, clearBioLogin, saveBioLogin } from '@/lib/bioLogin';
 import { appVersion, env, isExpoGo } from '@/lib/env';
 import { haptic } from '@/lib/haptics';
-import { afterRefresh, refreshMyPrices, type RefreshOptions } from '@/lib/refreshPrices';
+import { afterRefresh, holdsMcbFunds, refreshMyPrices, type ManagerPage, type RefreshOptions } from '@/lib/refreshPrices';
 import { useApp, useTracks, type Material, type Tracks } from '@/lib/store';
 import { biometricsAvailable, disableBiometricKey, enableBiometricKey } from '@/lib/vault';
 import { BlackGlass, GLASS_INK, GLASS_INK2, GLASS_LINE } from '@/ui/BlackGlass';
@@ -133,6 +134,8 @@ export default function Me() {
   const [refresh, setRefresh] = useState<{ picking?: boolean; running: boolean; progress: Progress; error?: string; summary?: RefreshSummary | null }>({ running: false, progress: startProgress() });
   // The last choice in the refresh window (both / funds / PSX, live from the official sites), kept while the app runs.
   const [refreshOpts, setRefreshOpts] = useState<RefreshOptions>({ scope: 'all', live: false });
+  const [readingMcb, setReadingMcb] = useState(false);
+  const pageDone = useRef<((p: ManagerPage | null) => void) | null>(null);
   const abort = useRef<AbortController | null>(null);
   const target = useRef<ComponentRef<typeof View>>(null);
 
@@ -165,13 +168,21 @@ export default function Me() {
     abort.current = new AbortController();
     setRefreshOpts(opts);
     setSheet('refresh');
-    setRefresh({ running: true, progress: startProgress() });
+    // MCB's page stops every server: the phone reads it first, in a hidden web view (APK only; owner 2026-12-04).
+    const readMcb = Platform.OS !== 'web' && opts.scope !== 'psx' && await holdsMcbFunds().catch(() => false);
+    setRefresh({ running: true, progress: startProgress(readMcb) });
     try {
+      let page: ManagerPage | null = null;
+      if (readMcb) {
+        page = await new Promise<ManagerPage | null>((resolve) => { pageDone.current = resolve; setReadingMcb(true); });
+        setReadingMcb(false);
+        setRefresh((s) => ({ ...s, progress: mcbRead(s.progress, !!page) }));
+      }
       // Ticks as each step lands (owner, 2026-11-22: formal animation, no running commentary).
       const last = await refreshMyPrices((e) => {
         setRefresh((s) => ({ ...s, progress: nextProgress(s.progress, e) }));
         if (e.type === 'source' && e.source === 'psx') haptic.tick();
-      }, abort.current.signal, opts);
+      }, abort.current.signal, { ...opts, page });
       if (last?.type === 'done') {
         const summary = refreshSummary(last.run);
         if (summary?.tone === 'ok') haptic.success(); else haptic.warning();
@@ -423,7 +434,8 @@ export default function Me() {
 
       {sheet === 'refresh' ? (
         <GlassSheet blurTarget={target} smoky title={refresh.picking ? 'Refresh prices' : refresh.summary ? 'Price refresh' : 'Refreshing prices'}
-          onClose={() => { abort.current?.abort(); setSheet(null); }} maxHeight={0.85}>
+          onClose={() => { abort.current?.abort(); pageDone.current?.(null); pageDone.current = null; setSheet(null); }} maxHeight={0.85}>
+          {readingMcb ? <ManagerPageReader onDone={(p) => { pageDone.current?.(p); pageDone.current = null; }} /> : null}
           {refresh.picking ? <RefreshChooser initial={refreshOpts} onStart={runRefresh} /> : (
             <>
               {refresh.summary ? <RefreshReport summary={refresh.summary} /> : <RefreshProgress progress={refresh.progress} error={refresh.error} />}

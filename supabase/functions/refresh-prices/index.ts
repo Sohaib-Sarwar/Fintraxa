@@ -179,12 +179,13 @@ Deno.serve(async (req) => {
       return new Response(JSON.stringify({ ms: Date.now() - t, result, reads }), { headers: jsonHeaders });
     }
     // Which copy of a page has the prices now (operators only): each URL read once by the URL-context reader, nothing saved.
-    // Body: { probe: 'page', urls: [url], names: [fund name] }.
+    // Body: { probe: 'page', urls: [url], names: [fund name], ask?: question about the page instead of the prices }.
     if (body?.probe === 'page') {
       if (!aiReader) return new Response(JSON.stringify({ error: 'No GEMINI_API_KEY' }), { status: 503, headers: jsonHeaders });
       const names = (body.names ?? []).slice(0, 8).map(String);
       const reads = await Promise.all((body.urls ?? []).slice(0, 4).map(async (u: string) => {
-        try { return { url: u, text: (await generate(readerPrompt(String(u), names))).slice(0, 800) }; } catch (e) { return { url: u, error: String((e as Error).message) }; }
+        const prompt = body.ask ? `Open ${u} and answer from that page only, copying text exactly as printed: ${String(body.ask).slice(0, 600)}` : readerPrompt(String(u), names);
+        try { return { url: u, text: (await generate(prompt)).slice(0, 2500) }; } catch (e) { return { url: u, error: String((e as Error).message) }; }
       }));
       return new Response(JSON.stringify({ reads }), { headers: jsonHeaders });
     }
@@ -210,6 +211,12 @@ Deno.serve(async (req) => {
   const opts = await req.json().catch(() => ({}));
   const scope = ['psx', 'funds'].includes(opts?.scope) ? opts.scope : 'all';
   const live = opts?.live === true;
+  // A manager's price page as the phone's browser saw it (phonePage.js): kept small, checked in the handler.
+  const p = opts?.page;
+  const page = p && typeof p === 'object' && typeof p.url === 'string' ? {
+    url: p.url.slice(0, 300), title: String(p.title ?? '').slice(0, 300), text: String(p.text ?? '').slice(0, 150_000),
+    tables: Array.isArray(p.tables) ? p.tables.slice(0, 40).map((t: unknown) => (Array.isArray(t) ? t.slice(0, 400).map((r: unknown) => (Array.isArray(r) ? r.slice(0, 16).map((c: unknown) => String(c ?? '').slice(0, 120)) : [])) : [])) : [],
+  } : null;
 
   const enc = new TextEncoder();
   const stream = new ReadableStream({
@@ -224,7 +231,7 @@ Deno.serve(async (req) => {
           return used === null ? null : { used, limit: AI_PRICE_LIMIT };
         };
         await refresh({
-          userId: auth.user.id, admin, quotes, emit, mufapIndex, scope, live, takeAi, google,
+          userId: auth.user.id, admin, quotes, emit, mufapIndex, scope, live, takeAi, google, page,
           generate: aiReader ? (p: string) => generate(p, google) : null,
           research: aiResearch ? (p: string) => research(p, google) : null,
         });

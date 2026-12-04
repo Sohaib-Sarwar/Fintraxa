@@ -20,6 +20,15 @@ export type RefreshEvent =
 /** What to refresh: both / funds / PSX; `live` = read every held price from its official site, not only what is behind. */
 export type RefreshScope = 'all' | 'funds' | 'psx';
 export type RefreshOptions = { scope: RefreshScope; live: boolean };
+/** A manager's price page as the phone's browser saw it (ManagerPageReader → refresh-prices phonePage.js). */
+export type ManagerPage = { url: string; title?: string; tables?: string[][][]; text?: string };
+
+/** Has this user ever held an MCB / Alhamra fund? Then the phone reads MCB's page before refreshing. */
+export async function holdsMcbFunds(): Promise<boolean> {
+  const { data } = await supabase.from('mf_ledger_entries').select('fund_id, mf_funds!inner(mf_amcs!inner(code))')
+    .eq('mf_funds.mf_amcs.code', 'mcb').limit(1);
+  return (data ?? []).length > 0;
+}
 
 /** AI price reads a user gets per Pakistan day (refresh-prices AI_PRICE_LIMIT; counted in ai_usage, action 'prices'). */
 export const AI_PRICE_LIMIT = 20;
@@ -43,7 +52,7 @@ export async function fetchAiPriceUsage(now = Date.now()): Promise<AiPriceUsage>
   return { used: Number(u.data?.calls ?? 0), limit: AI_PRICE_LIMIT, googleBusy: !!google?.limited };
 }
 
-export async function refreshMyPrices(onEvent: (e: RefreshEvent) => void, signal?: AbortSignal, opts: RefreshOptions = { scope: 'all', live: false }): Promise<RefreshEvent | null> {
+export async function refreshMyPrices(onEvent: (e: RefreshEvent) => void, signal?: AbortSignal, opts: RefreshOptions & { page?: ManagerPage | null } = { scope: 'all', live: false }): Promise<RefreshEvent | null> {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session) throw new Error('Sign in again to refresh prices.');
   const res = await fetch(`${env.supabaseUrl}/functions/v1/refresh-prices`, {
