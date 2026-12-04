@@ -9,6 +9,7 @@ import { refreshSummary, type RefreshSummary } from '@/data/engines';
 import { useSavePrefs } from '@/data/mutations';
 import { useAvatarUrl, useProfile, useUid } from '@/data/queries';
 import { useAvatarUpload, useSaveProfile, validateProfile } from '@/features/me/avatar';
+import { RefreshChooser } from '@/features/me/RefreshChooser';
 import { RefreshProgress, nextProgress, startProgress, type Progress } from '@/features/me/RefreshProgress';
 import { RefreshReport } from '@/features/me/RefreshReport';
 import { designOf } from '@/features/today/cardDesigns';
@@ -17,7 +18,7 @@ import { authMessage, firstName, lockNow, signIn, signOut, signOutEverywhere, us
 import { bioLoginHint, clearBioLogin, saveBioLogin } from '@/lib/bioLogin';
 import { appVersion, env, isExpoGo } from '@/lib/env';
 import { haptic } from '@/lib/haptics';
-import { afterRefresh, refreshMyPrices } from '@/lib/refreshPrices';
+import { afterRefresh, refreshMyPrices, type RefreshOptions } from '@/lib/refreshPrices';
 import { useApp, useTracks, type Material, type Tracks } from '@/lib/store';
 import { biometricsAvailable, disableBiometricKey, enableBiometricKey } from '@/lib/vault';
 import { BlackGlass, GLASS_INK, GLASS_INK2, GLASS_LINE } from '@/ui/BlackGlass';
@@ -129,7 +130,9 @@ export default function Me() {
   };
   // What was typed, with or without the '#' (no rewriting while typing — that broke the Android keyboard).
   const hexN = `#${hex.trim().replace(/^#/, '')}`.toUpperCase();
-  const [refresh, setRefresh] = useState<{ running: boolean; progress: Progress; error?: string; summary?: RefreshSummary | null }>({ running: false, progress: startProgress() });
+  const [refresh, setRefresh] = useState<{ picking?: boolean; running: boolean; progress: Progress; error?: string; summary?: RefreshSummary | null }>({ running: false, progress: startProgress() });
+  // The last choice in the refresh window (both / funds / PSX, live from the official sites), kept while the app runs.
+  const [refreshOpts, setRefreshOpts] = useState<RefreshOptions>({ scope: 'all', live: false });
   const abort = useRef<AbortController | null>(null);
   const target = useRef<ComponentRef<typeof View>>(null);
 
@@ -152,8 +155,15 @@ export default function Me() {
       toast('Fingerprint unlock is off', { tone: 'info' });
     }
   };
-  const runRefresh = async () => {
+  /** The refresh window: choose what to refresh first (owner, 2026-12-04). */
+  const openRefresh = () => {
+    haptic.tick();
+    setRefresh({ picking: true, running: false, progress: startProgress() });
+    setSheet('refresh');
+  };
+  const runRefresh = async (opts: RefreshOptions) => {
     abort.current = new AbortController();
+    setRefreshOpts(opts);
     setSheet('refresh');
     setRefresh({ running: true, progress: startProgress() });
     try {
@@ -161,7 +171,7 @@ export default function Me() {
       const last = await refreshMyPrices((e) => {
         setRefresh((s) => ({ ...s, progress: nextProgress(s.progress, e) }));
         if (e.type === 'source' && e.source === 'psx') haptic.tick();
-      }, abort.current.signal);
+      }, abort.current.signal, opts);
       if (last?.type === 'done') {
         const summary = refreshSummary(last.run);
         if (summary?.tone === 'ok') haptic.success(); else haptic.warning();
@@ -279,7 +289,7 @@ export default function Me() {
           <Section title="More">
             <Row first icon={EyeOff} title="Hide amounts" toggle={app.hideAmounts} onToggle={(v) => app.set({ hideAmounts: v })} />
             <Row icon={Vibrate} title="Haptics" toggle={app.haptics} onToggle={(v) => app.set({ haptics: v })} />
-            <Row icon={RefreshCw} title="Refresh my prices" onPress={runRefresh} />
+            <Row icon={RefreshCw} title="Refresh my prices" onPress={openRefresh} />
             {widgetsAvailable ? <Row icon={LayoutGrid} title="Home-screen widget" onPress={() => { haptic.tick(); router.push('/widget'); }} /> : null}
             <Row icon={Globe} title="Open on the web" onPress={() => holdSession(() => Linking.openURL(`${env.webApp}/home`))} />
             <Row icon={Activity} title="Version" value={`${appVersion}${!isExpoGo && Application.nativeBuildVersion ? ` (${Application.nativeBuildVersion})` : isExpoGo ? ' · Expo Go' : ''}`} />
@@ -412,10 +422,16 @@ export default function Me() {
       ) : null}
 
       {sheet === 'refresh' ? (
-        <GlassSheet blurTarget={target} smoky title={refresh.summary ? 'Price refresh' : 'Refreshing prices'} onClose={() => { abort.current?.abort(); setSheet(null); }} maxHeight={0.85}>
-          {refresh.summary ? <RefreshReport summary={refresh.summary} /> : <RefreshProgress progress={refresh.progress} error={refresh.error} />}
-          <Gap h={space.lg} />
-          <Button label={refresh.running ? 'Running…' : 'Done'} kind="secondary" disabled={refresh.running} onPress={() => setSheet(null)} />
+        <GlassSheet blurTarget={target} smoky title={refresh.picking ? 'Refresh prices' : refresh.summary ? 'Price refresh' : 'Refreshing prices'}
+          onClose={() => { abort.current?.abort(); setSheet(null); }} maxHeight={0.85}>
+          {refresh.picking ? <RefreshChooser initial={refreshOpts} onStart={runRefresh} /> : (
+            <>
+              {refresh.summary ? <RefreshReport summary={refresh.summary} /> : <RefreshProgress progress={refresh.progress} error={refresh.error} />}
+              <Gap h={space.lg} />
+              <Button label={refresh.running ? 'Running…' : 'Done'} kind="secondary" disabled={refresh.running} onPress={() => setSheet(null)} />
+            </>
+          )}
+          <Gap h={space.sm} />
         </GlassSheet>
       ) : null}
     </View>

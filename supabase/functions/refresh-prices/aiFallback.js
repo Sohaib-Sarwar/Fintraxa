@@ -15,6 +15,9 @@
  *     market NAVs are forward-dated) and newer than what the other sources gave;
  *   - the figure is plausible against the last price on file (a stock: within PSX's daily limit, a fund: 5% money
  *     market / 15% others).
+ * Dates: the model copies the date as printed (date_text) and printedDate() reads it day first — a model once turned
+ * 04-12-2026 into 4 April. Page URLs carry a per-minute marker (freshUrl) so Google's fetcher reads the page as it is
+ * now; a cached copy once served Friday's NAV after Monday's was posted.
  * Plain JS, shared with the Node tests (scripts/psx/refresh-prices.test.mjs).
  */
 
@@ -53,6 +56,8 @@ export const AI_PSX_GROUP = 8;
 export const AI_FUND_GROUP = 8;
 /** The same caller does not ask the model again within this window (a double tap, a retry). */
 export const AI_COOLDOWN_MS = 10 * 60_000;
+/** A live read the user asked for ("read every price from the official sites now"): a shorter wait. */
+export const AI_LIVE_COOLDOWN_MS = 2 * 60_000;
 
 const norm = (s) => String(s ?? '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -73,15 +78,24 @@ export function expectedPsxDay(nowMs) {
   return prevWeekday(today);
 }
 
+/** Money-market / cash / liquid funds: their NAV is published a working day ahead. */
+export const isMoneyMarket = (category, name = '') => /money market|cash|liquid/i.test(`${category ?? ''} ${name ?? ''}`);
+const nextWeekday = (iso) => { let t = Date.parse(`${iso}T00:00:00Z`) + DAY; while (isWeekend(isoDay(t))) t += DAY; return isoDay(t); };
+
 /**
- * The NAV date a fund should have reached, now (PKT): managers post a working day's NAV in its evening, so after 21:00
- * that day (or the last weekday before a weekend), before 21:00 the weekday before. Money-market NAVs are dated ahead,
- * so they are never "behind" by this rule.
+ * The NAV date a fund should have reached, now (PKT). Most funds: a working day's NAV is posted in its evening, so
+ * after 21:00 that day (or the last weekday before a weekend), before 21:00 the weekday before. Money-market funds
+ * are dated a working day ahead (Friday evening posts Monday's NAV: seen 2026-11-28 → 30 Nov), so after 20:00 on a
+ * weekday the next weekday, else today (a weekend: Monday).
  */
-export function expectedNavDay(nowMs) {
+export function expectedNavDay(nowMs, category = '', name = '') {
   const t = nowMs + PKT;
   const today = isoDay(t);
   const hour = new Date(t).getUTCHours();
+  if (isMoneyMarket(category, name)) {
+    if (isWeekend(today)) return nextWeekday(today);
+    return hour >= 20 ? nextWeekday(today) : today;
+  }
   if (isWeekend(today)) return lastWeekday(today);
   return hour >= 21 ? today : prevWeekday(today);
 }
@@ -100,35 +114,92 @@ export function parseJson(text) {
   try { return JSON.parse(s.slice(i, j + 1)); } catch { return null; }
 }
 
-export function psxPrompt(symbols) {
+const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+const monthOf = (word) => MONTHS[String(word).toLowerCase().slice(0, 3)] ?? null;
+const ymd = (y, m, d) => {
+  const year = y < 100 ? 2000 + y : y;
+  if (!(m >= 1 && m <= 12 && d >= 1 && d <= 31 && year >= 2000 && year < 2100)) return null;
+  const iso = `${year}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  return isoDay(Date.parse(`${iso}T00:00:00Z`)) === iso ? iso : null; // 31 Feb etc. → null
+};
+
+/**
+ * A date as a Pakistani page prints it → 'YYYY-MM-DD'. Numeric dates are DAY FIRST (04-12-2026 = 4 December; a model
+ * once read it as 4 April). Also "4-Dec-2026", "04 December 2026", "Dec 4, 2026" and ISO. null when it isn't a date.
+ */
+export function printedDate(text) {
+  const s = String(text ?? '').trim();
+  let m = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return ymd(+m[1], +m[2], +m[3]);
+  m = s.match(/(\d{1,2})[/.\-\s](\d{1,2})[/.\-\s](\d{2,4})/);
+  if (m) return ymd(+m[3], +m[2], +m[1]);
+  m = s.match(/(\d{1,2})(?:st|nd|rd|th)?[\s\-/]*([A-Za-z]{3,9})[\s,\-/]*(\d{2,4})/);
+  if (m && monthOf(m[2])) return ymd(+m[3], monthOf(m[2]), +m[1]);
+  m = s.match(/([A-Za-z]{3,9})\.?[\s\-]*(\d{1,2})(?:st|nd|rd|th)?,?[\s\-]*(\d{4})/);
+  if (m && monthOf(m[1])) return ymd(+m[3], monthOf(m[1]), +m[2]);
+  return null;
+}
+
+/** The date of one model row: what the page printed (date_text, parsed by us) wins over the model's own ISO date. */
+export function readDate(row) {
+  const printed = printedDate(row?.date_text);
+  if (printed) return printed;
+  const iso = String(row?.date ?? '');
+  return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : null;
+}
+
+/** The page URL with a per-minute marker, so Google's fetcher opens the page as it is now, not a cached copy. */
+export function freshUrl(url, nowMs = Date.now()) {
+  try {
+    const u = new URL(url);
+    u.searchParams.set('fx', String(Math.floor(nowMs / 60_000)));
+    return u.toString();
+  } catch { return url; }
+}
+/** The URL as stored: without the freshness marker. */
+export function cleanUrl(url) {
+  try {
+    const u = new URL(String(url));
+    u.searchParams.delete('fx');
+    return u.toString();
+  } catch { return String(url ?? ''); }
+}
+
+const DATE_RULE = 'Copy the date exactly as the page prints it into "date_text" (Pakistani pages print the day first: 04-12-2026 is 4 December 2026).';
+
+export function psxPrompt(symbols, nowMs = Date.now()) {
   return [
     'You are reading official Pakistan Stock Exchange (PSX) data. Open each page below (PSX\'s own data portal) and read the',
     'quote at the top: the current / last price, the change in rupees, the change in percent, and the date and time the page',
     'shows that price for.',
-    ...symbols.map((s) => `- ${s}: https://dps.psx.com.pk/company/${encodeURIComponent(s)}`),
+    ...symbols.map((s) => `- ${s}: ${freshUrl(`https://dps.psx.com.pk/company/${encodeURIComponent(s)}`, nowMs)}`),
     'Copy exactly what the page prints. Do not use any other website, do not calculate, round or estimate. If a page could not',
     'be opened or shows no price, use null for that symbol.',
+    DATE_RULE,
     'Answer with JSON only, no prose, exactly: {"quotes": [{"symbol": "<symbol>", "price": <number|null>, "change": <number|null>,',
-    '"change_pct": <number|null>, "date": "YYYY-MM-DD"|null, "source_url": "<the page you read>"}]}',
+    '"change_pct": <number|null>, "date_text": "<date as printed>"|null, "date": "YYYY-MM-DD"|null, "source_url": "<the page you read>"}]}',
   ].join('\n');
 }
 
-export function fundPrompt(amc, names, site) {
+export function fundPrompt(amc, names, site, nowMs = Date.now()) {
   const where = [
-    site?.page ? `the manager's official price page ${site.page}` : null,
+    // The page as it is now, and as Google last stored it (a fresh fetch can meet a bot check and come back empty).
+    site?.page ? `the manager's official price page ${freshUrl(site.page, nowMs)} (if it shows no prices: ${site.page})` : null,
     site?.domains?.length ? `the manager's own website (${site.domains.join(', ')})` : null,
-    `MUFAP's official daily NAV table ${MUFAP_PAGE}`,
+    `MUFAP's official daily NAV table ${freshUrl(MUFAP_PAGE, nowMs)}`,
   ].filter(Boolean);
   return [
     `Find the latest officially published NAV (net asset value per unit, in PKR) of these Pakistani mutual funds managed by ${amc}.`,
     `Use ONLY official sources: ${where.join('; or ')}. Use Google Search only to find the official page, then open it.`,
     'For each fund copy exactly the NAV the official page prints and the date that NAV applies to (its validity / price date),',
     'and give the exact URL of the official page you read it from. Do not use news sites, blogs or aggregators. Do not',
-    'calculate, round or estimate. If you cannot find a fund on an official page, use null for it.',
+    'calculate, round or estimate. If you cannot find a fund on an official page, use null for it. When the page lists',
+    'several dates for a fund, take the LATEST date and its NAV.',
+    DATE_RULE,
     'Funds:',
     ...names.map((n, i) => `${i + 1}. ${n}`),
     'Answer with JSON only, no prose, exactly: {"funds": [{"fund": "<name as listed above>", "nav": <number|null>,',
-    '"date": "YYYY-MM-DD"|null, "source_url": "<official page URL>"}]}',
+    '"date_text": "<date as printed>"|null, "date": "YYYY-MM-DD"|null, "source_url": "<official page URL>"}]}',
   ].join('\n');
 }
 
@@ -139,20 +210,21 @@ const sawHost = (hosts, host) => !hosts?.length || hosts.some((h) => h === host 
  * Two PSX reads → accepted quotes. `last`: Map<symbol, { close, date }> of the last close on file;
  * `after`: Map<symbol, 'YYYY-MM-DD'> the date the other sources reached (a price must be newer, or fill a gap).
  */
-export function acceptPsx(a, b, symbols, { today, last = new Map(), after = new Map() } = {}) {
+export function acceptPsx(a, b, symbols, { today, last = new Map(), after = new Map(), sameDay = false } = {}) {
   if (!Array.isArray(a?.json?.quotes) || !Array.isArray(b?.json?.quotes)) return [];
   const pick = (r, s) => r.json.quotes.find((q) => String(q?.symbol ?? '').toUpperCase() === s);
   const t = Date.parse(today);
   const out = [];
   for (const symbol of symbols) {
     const x = pick(a, symbol); const y = pick(b, symbol);
-    const price = Number(x?.price); const date = x?.date;
-    if (!(price > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(String(date ?? ''))) continue;
-    if (Number(y?.price) !== price || y?.date !== date) continue;
+    const price = Number(x?.price); const date = readDate(x);
+    if (!(price > 0) || !date) continue;
+    if (Number(y?.price) !== price || readDate(y) !== date) continue;
     const age = (t - Date.parse(date)) / DAY;
     if (age < 0 || age > 7) continue;
-    if (after.get(symbol) && date <= after.get(symbol)) continue;
-    const host = hostOf(x?.source_url) || 'dps.psx.com.pk';
+    // A live read (asked for) may update the same session's price; otherwise it must be a newer day.
+    if (after.get(symbol) && (sameDay ? date < after.get(symbol) : date <= after.get(symbol))) continue;
+    const host = hostOf(cleanUrl(x?.source_url)) || 'dps.psx.com.pk';
     if (!onDomain(host, PSX_DOMAINS) || !(sawHost(a.hosts, host) || sawHost(b.hosts, host))) continue;
     const prev = last.get(symbol);
     if (prev?.close > 0) {
@@ -179,9 +251,9 @@ export function acceptFunds(a, b, names, amc, { today, last = new Map(), after =
   const out = [];
   for (const name of names) {
     const x = pick(a, name); const y = pick(b, name);
-    const nav = Number(x?.nav); const date = x?.date;
-    if (!(nav > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(String(date ?? ''))) continue;
-    if (Number(y?.nav) !== nav || y?.date !== date) continue;
+    const nav = Number(x?.nav); const date = readDate(x);
+    if (!(nav > 0) || !date) continue;
+    if (Number(y?.nav) !== nav || readDate(y) !== date) continue;
     const age = (t - Date.parse(date)) / DAY;
     if (age > 10 || age < -5) continue;
     if (after.get(norm(name)) && date <= after.get(norm(name))) continue;
@@ -192,7 +264,7 @@ export function acceptFunds(a, b, names, amc, { today, last = new Map(), after =
       const band = /money market|cash|liquid/i.test(`${prev.category ?? ''} ${name}`) ? 0.05 : 0.15;
       if (Math.abs(nav - prev.price) / prev.price > band) continue;
     }
-    out.push({ name, amc, validity_date: date, price: nav, kind: 'nav', nav, source: onDomain(host, MUFAP_DOMAINS) ? 'mufap' : 'amc', source_url: String(x.source_url).slice(0, 300) });
+    out.push({ name, amc, validity_date: date, price: nav, kind: 'nav', nav, source: onDomain(host, MUFAP_DOMAINS) ? 'mufap' : 'amc', source_url: cleanUrl(x.source_url).slice(0, 300) });
   }
   return out;
 }
@@ -213,7 +285,7 @@ async function twice(research, prompt) {
  *   research(prompt) → Promise<{ text, hosts }>   (index.ts: Gemini with URL context + Google Search)
  * → { psx: [quote], funds: [row], groups: [{ kind, amc?, symbols?/names?, status, matched, error? }] }
  */
-export async function aiFallback({ stocks = [], funds = [], research, now = Date.now() }) {
+export async function aiFallback({ stocks = [], funds = [], research, now = Date.now(), live = false }) {
   const result = { psx: [], funds: [], groups: [] };
   if (!research || (!stocks.length && !funds.length)) return result;
   const today = isoDay(now + PKT);
@@ -223,11 +295,12 @@ export async function aiFallback({ stocks = [], funds = [], research, now = Date
     const symbols = group.map((s) => s.symbol);
     jobs.push((async () => {
       try {
-        const [a, b] = await twice(research, psxPrompt(symbols));
+        const [a, b] = await twice(research, psxPrompt(symbols, now));
         const ok = acceptPsx(a, b, symbols, {
           today,
           last: new Map(group.filter((s) => s.last).map((s) => [s.symbol, s.last])),
           after: new Map(group.filter((s) => s.have).map((s) => [s.symbol, s.have])),
+          sameDay: live,
         });
         result.psx.push(...ok);
         result.groups.push({ kind: 'psx', symbols, status: 'ok', matched: ok.length });
@@ -244,7 +317,7 @@ export async function aiFallback({ stocks = [], funds = [], research, now = Date
     const names = group.map((f) => f.name);
     jobs.push((async () => {
       try {
-        const [a, b] = await twice(research, fundPrompt(amc, names, MANAGER_SITES[amc]));
+        const [a, b] = await twice(research, fundPrompt(amc, names, MANAGER_SITES[amc], now));
         const ok = acceptFunds(a, b, names, amc, {
           today,
           last: new Map(group.filter((f) => f.last).map((f) => [norm(f.name), { price: f.last.price, category: f.category }])),

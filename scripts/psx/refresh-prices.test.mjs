@@ -218,14 +218,19 @@ test('the AI page reader keeps only a NAV two reads agree on, recent and plausib
   assert.match(readerPrompt('https://x.test/prices', ['A Fund']), /Do not use any other website/);
 });
 
-test('readManagersViaAi reads only the managers behind a challenge, twice each', async () => {
+test('readManagersViaAi reads only the managers behind a challenge: a fresh and a stored copy, twice each; the newer wins', async () => {
   let calls = 0;
-  const generate = async () => { calls += 1; return '{"page_read":true,"funds":[{"fund":"MCB Cash Management Optimizer","nav":106.9315,"date":"2026-11-23"}]}'; };
+  const generate = async (prompt) => {
+    calls += 1;
+    // The fresh copy met the bot check (no prices); the stored copy has them.
+    if (/\?fx=/.test(prompt)) return '{"page_read":true,"funds":[{"fund":"MCB Cash Management Optimizer","nav":null}]}';
+    return '{"page_read":true,"funds":[{"fund":"MCB Cash Management Optimizer","nav":106.9315,"date":"2026-11-23"}]}';
+  };
   const r = await readManagersViaAi([
     { name: 'MCB Cash Management Optimizer', amc: 'MCB Investment Management Limited' },
     { name: 'UBL Stock Advantage Fund', amc: 'UBL Fund Managers Limited' },
   ], { generate, today: '2026-11-22' });
-  assert.equal(calls, 2);
+  assert.equal(calls, 4);
   assert.deepEqual(r.funds.map((f) => [f.name, f.price, f.amc]), [['MCB Cash Management Optimizer', 106.9315, 'MCB Investment Management Limited']]);
   assert.deepEqual((await readManagersViaAi([{ name: 'X', amc: 'MCB Investment Management Limited' }], {})).funds, [], 'no key, no reading');
 });
@@ -371,4 +376,94 @@ test('refresh: nothing behind, or asked a few minutes ago, means no AI call', as
 test('AI fallback asks nothing without a key', async () => {
   const r = await aiFallback({ stocks: [{ symbol: 'FFC' }], funds: [], research: null });
   assert.deepEqual(r, { psx: [], funds: [], groups: [] });
+});
+
+import { printedDate, readDate, freshUrl, cleanUrl } from '../../supabase/functions/refresh-prices/aiFallback.js';
+
+test('a printed date is read day first, by us, not by the model (04-12-2026 was once read as 4 April)', () => {
+  assert.equal(printedDate('04-12-2026'), '2026-12-04');
+  assert.equal(printedDate('07/12/2026'), '2026-12-07');
+  assert.equal(printedDate('7-Dec-2026'), '2026-12-07');
+  assert.equal(printedDate('Dec 07, 2026'), '2026-12-07');
+  assert.equal(printedDate('31-02-2026'), null);
+  assert.equal(readDate({ date_text: '04-12-2026', date: '2026-04-04' }), '2026-12-04', 'what the page printed wins');
+  assert.equal(readDate({ date: '2026-12-04' }), '2026-12-04');
+  const url = freshUrl('https://www.mcbfunds.com/daily-funds-mobile/', Date.parse('2026-12-04T17:30:00Z'));
+  assert.match(url, /\?fx=\d+$/, 'a fresh copy, not Google\'s cached one');
+  assert.equal(cleanUrl(url), 'https://www.mcbfunds.com/daily-funds-mobile/');
+});
+
+test('money-market NAVs are due a working day ahead: Friday evening means Monday', () => {
+  const fri2230 = Date.parse('2026-12-04T17:30:00Z');
+  assert.equal(expectedNavDay(fri2230, 'Shariah Compliant Money Market'), '2026-12-07');
+  assert.equal(expectedNavDay(fri2230, 'Equity'), '2026-12-04');
+  assert.equal(expectedNavDay(Date.parse('2026-12-04T10:00:00Z'), 'Money Market'), '2026-12-04', 'Fri 15:00: Friday');
+  assert.equal(expectedNavDay(Date.parse('2026-12-05T10:00:00Z'), 'Money Market'), '2026-12-07', 'Saturday: Monday');
+});
+
+const MCB = 'MCB Investment Management Limited';
+const cmop = { id: 'm1', name: 'Alhamra Cash Management Optimizer', category: 'Shariah Compliant Money Market', slug: 'alhamra-cash-management-optimizer', amc_name: MCB };
+const fri2230 = () => Date.parse('2026-12-04T17:30:00Z');
+
+test('MCB money-market fund: the newer NAV on MCB\'s own page (printed day first) replaces MUFAP\'s', async () => {
+  const admin = fakeAdmin({ targets: { psx: [], funds: [cmop] }, tables: { mf_nav_history: [{ fund_id: 'm1', nav_date: '2026-12-04', price: '105.1965' }] } });
+  const index = new Map([[cmop.slug, { fund_name: cmop.name, category: cmop.category, amc: MCB, nav: 105.1965, repurchase_price: 105.1965, validity_date: '2026-12-04' }]]);
+  const prompts = [];
+  const generate = async (prompt) => {
+    prompts.push(prompt);
+    return /\?fx=/.test(prompt)
+      ? '{"page_read":true,"funds":[{"fund":"Alhamra Cash Management Optimizer","nav":105.2861,"date_text":"07-12-2026","date":"2026-07-12"}]}'
+      : '{"page_read":true,"funds":[{"fund":"Alhamra Cash Management Optimizer","nav":105.1965,"date_text":"04-12-2026"}]}';
+  };
+  const quotes = async () => ({ status: 'blocked', funds: [] });
+  const run = await refresh({ userId: 'u1', admin, quotes, generate, mufapIndex: async () => index, now: fri2230 });
+  assert.ok(prompts.some((p) => /mcbfunds\.com\/daily-funds-mobile\/\?fx=/.test(p)), 'a fresh copy of the page is asked for');
+  assert.deepEqual(admin.saved[0].p_funds.map((r) => [r.nav_date, r.price, r.source, r.slug]), [['2026-12-07', 105.2861, 'amc', 'https://www.mcbfunds.com/daily-funds-mobile/']]);
+  assert.equal(run.status, 'ok');
+});
+
+test('MCB money-market fund still on Friday\'s NAV at 22:30: the AI fallback reads the official page again', async () => {
+  const admin = fakeAdmin({ targets: { psx: [], funds: [cmop] }, tables: { mf_nav_history: [{ fund_id: 'm1', nav_date: '2026-12-04', price: '105.1965' }] } });
+  const index = new Map([[cmop.slug, { fund_name: cmop.name, category: cmop.category, amc: MCB, nav: 105.1965, validity_date: '2026-12-04' }]]);
+  const generate = async () => '{"page_read":true,"funds":[{"fund":"Alhamra Cash Management Optimizer","nav":105.1965,"date_text":"04-12-2026"}]}';
+  const asked = [];
+  const research = async (p) => { asked.push(p); return { text: '{"funds":[{"fund":"Alhamra Cash Management Optimizer","nav":105.2861,"date_text":"07-12-2026","source_url":"https://www.mcbfunds.com/daily-funds-mobile/?fx=1"}]}', hosts: ['mcbfunds.com'] }; };
+  const run = await refresh({ userId: 'u1', admin, quotes: async () => ({ status: 'blocked', funds: [] }), generate, research, mufapIndex: async () => index, now: fri2230 });
+  assert.equal(asked.length, 2);
+  assert.deepEqual(admin.saved[0].p_funds.map((r) => [r.nav_date, r.price]).sort(), [['2026-12-04', 105.1965], ['2026-12-07', 105.2861]]);
+  assert.equal(run.details.ai.expected.funds[cmop.name], '2026-12-07');
+});
+
+test('scope: only funds, or only PSX, is fetched and saved', async () => {
+  const sources = [];
+  const quotes = async (body) => { sources.push(body.source); return worker()(body); };
+  const a1 = fakeAdmin({ targets });
+  await refresh({ userId: 'u1', admin: a1, quotes, scope: 'funds' });
+  assert.ok(!sources.includes('psx'));
+  assert.equal(a1.saved[0].p_psx.length, 0);
+  sources.length = 0;
+  const a2 = fakeAdmin({ targets });
+  const run = await refresh({ userId: 'u1', admin: a2, quotes, scope: 'psx' });
+  assert.deepEqual(sources, ['psx']);
+  assert.equal(a2.saved[0].p_funds.length, 0);
+  assert.deepEqual(run.details.request, { scope: 'psx', live: false });
+});
+
+test('live: every held price is read from its official page; only a newer one is saved', async () => {
+  const asked = [];
+  const research = async (p) => {
+    asked.push(p);
+    return { text: '{"quotes":[{"symbol":"FFC","price":580.1,"date_text":"04-12-2026","source_url":"https://dps.psx.com.pk/company/FFC"}]}', hosts: ['dps.psx.com.pk'] };
+  };
+  const quotes = async (body) => (body.source === 'psx' ? { quotes: [{ symbol: 'FFC', status: 'ok', price: 579.46, as_of: '2026-12-04' }] } : { status: 'ok', funds: [] });
+  const admin = fakeAdmin({ targets: { psx: ['FFC'], funds: [] } });
+  const run = await refresh({ userId: 'u1', admin, quotes, research, live: true, now: () => Date.parse('2026-12-04T07:00:00Z') });
+  assert.equal(asked.length, 2, 'current already, but read anyway because it was asked for');
+  assert.deepEqual(admin.saved[0].p_psx.map((r) => [r.day, r.close]), [['2026-12-04', 580.1]], "the official page's later price replaces the session's");
+  assert.equal(run.details.ai.live, true);
+  // Not live: the same day is not taken from the model.
+  const a2 = fakeAdmin({ targets: { psx: ['FFC'], funds: [] } });
+  const stale = async (body) => (body.source === 'psx' ? { quotes: [{ symbol: 'FFC', status: 'ok', price: 579.46, as_of: '2026-12-03' }] } : { status: 'ok', funds: [] });
+  await refresh({ userId: 'u1', admin: a2, quotes: stale, research, now: () => Date.parse('2026-12-04T07:00:00Z') });
+  assert.deepEqual(a2.saved[0].p_psx.map((r) => [r.day, r.close]), [['2026-12-03', 579.46], ['2026-12-04', 580.1]], 'behind: the official page fills the day');
 });

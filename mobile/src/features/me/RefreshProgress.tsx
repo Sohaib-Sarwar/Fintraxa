@@ -1,7 +1,9 @@
 /**
  * "Refresh my prices" in progress (owner, 2026-11-22: "ticks or a circular, formal animation; less text, to the point;
- * don't say what refused"). A ring fills as the four steps finish; each step shows a turning arc while it runs and a
- * tick when done (amber when only part came back). Calm timing curves, no springs; reduced motion = no spinning.
+ * don't say what refused"). A ring fills as the steps finish; each step shows a turning arc while it runs and a
+ * tick when done (amber when only part came back). "Official sites" runs only when something is missing or behind,
+ * or a live read was asked for (2026-12-04); otherwise it shows a dash. Calm timing curves, no springs; reduced
+ * motion = no spinning.
  */
 import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -15,12 +17,12 @@ import { dark, font, space } from '@/ui/tokens';
 
 type State = 'wait' | 'run' | 'ok' | 'part' | 'skip';
 type Step = { state: State; value?: string };
-export type Progress = { holdings: Step; stocks: Step; funds: Step; save: Step; total: { psx: number; funds: number } };
-const KEYS = ['holdings', 'stocks', 'funds', 'save'] as const;
-const LABEL: Record<(typeof KEYS)[number], string> = { holdings: 'Holdings', stocks: 'Stocks', funds: 'Funds', save: 'Saving' };
+export type Progress = { holdings: Step; stocks: Step; funds: Step; official: Step; save: Step; total: { psx: number; funds: number } };
+const KEYS = ['holdings', 'stocks', 'funds', 'official', 'save'] as const;
+const LABEL: Record<(typeof KEYS)[number], string> = { holdings: 'Holdings', stocks: 'Stocks', funds: 'Funds', official: 'Official sites', save: 'Saving' };
 
 export const startProgress = (): Progress => ({
-  holdings: { state: 'run' }, stocks: { state: 'wait' }, funds: { state: 'wait' }, save: { state: 'wait' }, total: { psx: 0, funds: 0 },
+  holdings: { state: 'run' }, stocks: { state: 'wait' }, funds: { state: 'wait' }, official: { state: 'wait' }, save: { state: 'wait' }, total: { psx: 0, funds: 0 },
 });
 
 /** One server event → the next progress state. */
@@ -34,11 +36,22 @@ export function nextProgress(p: Progress, e: RefreshEvent): Progress {
         funds: e.funds.length ? { state: 'run' } : { state: 'skip' },
       };
     case 'source':
+      if (e.source === 'ai') {
+        if (e.skipped || e.status === 'unavailable') return { ...p, official: { state: 'skip' } };
+        const asked = e.requested ?? 0; const got = e.matched ?? 0;
+        return { ...p, official: { state: 'ok', value: `${got}/${asked}` } };
+      }
       if (e.source !== 'psx') return p;
       return { ...p, stocks: { state: (e.ok ?? 0) === (e.requested ?? 0) ? 'ok' : 'part', value: `${e.ok ?? 0}/${e.requested ?? 0}` } };
+    case 'ai_start':
+      return { ...p, official: { state: 'run' } };
     case 'saving': {
       const done = (s: Step, n: number, total: number): Step => (s.state === 'run' ? { state: n === total ? 'ok' : 'part', value: `${n}/${total}` } : s);
-      return { ...p, stocks: done(p.stocks, e.psx, p.total.psx), funds: done(p.funds, e.funds, p.total.funds), save: { state: 'run' } };
+      return {
+        ...p, stocks: done(p.stocks, e.psx, p.total.psx), funds: done(p.funds, e.funds, p.total.funds),
+        // Nothing was missing or behind: the official sites weren't needed.
+        official: p.official.state === 'wait' ? { state: 'skip' } : p.official, save: { state: 'run' },
+      };
     }
     case 'done':
       return { ...p, save: { state: 'ok' } };
@@ -59,7 +72,7 @@ export function RefreshProgress({ progress, error }: { progress: Progress; error
 
   return (
     <View accessibilityLiveRegion="polite">
-      <View style={styles.ringWrap} accessible accessibilityLabel={complete ? 'Prices refreshed' : `Refreshing, step ${Math.min(finished + 1, 4)} of 4`}>
+      <View style={styles.ringWrap} accessible accessibilityLabel={complete ? 'Prices refreshed' : `Refreshing, step ${Math.min(finished + 1, KEYS.length)} of ${KEYS.length}`}>
         <Svg width={RING} height={RING}>
           <Circle cx={RING / 2} cy={RING / 2} r={R} stroke="rgba(255,255,255,0.10)" strokeWidth={STROKE} fill="none" />
           <AnimatedCircle cx={RING / 2} cy={RING / 2} r={R} stroke={error ? dark.neg : dark.pos} strokeWidth={STROKE} fill="none"

@@ -12,16 +12,20 @@ import { supabase } from './supabase';
 export type RefreshEvent =
   | { type: 'holdings'; psx: string[]; funds: string[] }
   | { type: 'source'; source: string; status?: string; ok?: number; requested?: number; matched?: number; skipped?: string; managers?: { status?: string; error?: string }[] }
-  | { type: 'ai_start'; psx: string[]; funds: string[] }
+  | { type: 'ai_start'; live?: boolean; psx: string[]; funds: string[] }
   | { type: 'saving'; psx: number; funds: number }
   | { type: 'done'; run: { psx_updated?: number; mufap_updated?: number; finished_at?: string; duration_ms?: number; details?: unknown } }
   | { type: 'busy' | 'error'; message: string };
 
-export async function refreshMyPrices(onEvent: (e: RefreshEvent) => void, signal?: AbortSignal): Promise<RefreshEvent | null> {
+/** What to refresh: both / funds / PSX; `live` = read every held price from its official site, not only what is behind. */
+export type RefreshScope = 'all' | 'funds' | 'psx';
+export type RefreshOptions = { scope: RefreshScope; live: boolean };
+
+export async function refreshMyPrices(onEvent: (e: RefreshEvent) => void, signal?: AbortSignal, opts: RefreshOptions = { scope: 'all', live: false }): Promise<RefreshEvent | null> {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session) throw new Error('Sign in again to refresh prices.');
   const res = await fetch(`${env.supabaseUrl}/functions/v1/refresh-prices`, {
-    method: 'POST', body: '{}', signal,
+    method: 'POST', body: JSON.stringify(opts), signal,
     headers: { Authorization: `Bearer ${session.access_token}`, apikey: env.supabaseKey, 'Content-Type': 'application/json' },
   });
   if (!res.ok || !res.body) {
@@ -71,7 +75,9 @@ export function describe(e: RefreshEvent): string | null {
       if (e.source === 'amc') return e.status === 'ok' ? `Fund managers: ${e.matched ?? 0} of ${n(e.requested ?? 0, 'fund')} found` : 'Fund managers’ sites didn’t answer';
       if (e.source.startsWith('mufap')) return e.status === 'ok' ? `MUFAP: ${n(e.matched ?? 0, 'fund')} found` : e.status === 'blocked' ? 'MUFAP refused; using the fund managers’ prices' : 'MUFAP didn’t answer';
       return null;
-    case 'ai_start': return `Asking Google AI to read the official pages for ${n(e.psx.length + e.funds.length, 'price')} still missing`;
+    case 'ai_start': return e.live
+      ? `Reading ${n(e.psx.length + e.funds.length, 'price')} from the official sites`
+      : `Reading ${n(e.psx.length + e.funds.length, 'price')} still missing from the official sites`;
     case 'saving': return 'Saving new prices…';
     case 'done': return `Done · ${n(e.run.psx_updated ?? 0, 'stock')}, ${n(e.run.mufap_updated ?? 0, 'fund')} updated`;
     default: return e.message;
