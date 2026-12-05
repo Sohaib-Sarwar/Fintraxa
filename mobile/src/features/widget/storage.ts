@@ -7,7 +7,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { PassiveSource } from '@/data/engines';
-import { CARD_DESIGNS, type CardDesignId } from '@/features/today/cardDesigns';
+import { CARD_DESIGNS, DEFAULT_CARD, type CardDesignId } from '@/features/today/cardDesigns';
 import { SLEEP_PRESETS, WIDGET_SOURCES, type RateBasis, type Sleep, type SmallFigure, type WidgetData } from './earnings';
 
 const DATA_KEY = 'fx.widget.data.v1';
@@ -82,7 +82,7 @@ export async function saveData(d: WidgetData) {
 /** The card the app uses now (Home's card design), saved by the app for the widget. */
 export async function loadAppCard(): Promise<CardDesignId> {
   const c = await readJson(CARD_KEY);
-  return validCard(c) ? c : 'obsidian';
+  return validCard(c) ? c : DEFAULT_CARD;
 }
 export async function saveAppCard(id: CardDesignId) {
   await AsyncStorage.setItem(CARD_KEY, JSON.stringify(id));

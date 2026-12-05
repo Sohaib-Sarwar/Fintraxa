@@ -11,7 +11,7 @@ import { EarningsWidget, FallbackWidget } from '../EarningsWidget';
 const { buildWidgetTree } = require('react-native-android-widget/lib/commonjs/api/build-widget-tree') as { buildWidgetTree: (el: React.JSX.Element) => { type: string; children?: unknown[] } };
 
 const figures = { perSecond: 0.001, avgPerMonth: 2600, today: 52.4, overnight: 28.8, yesterday: 85.4, month: 2310, received: 3000, average: 2600, months: 5, hasIncome: true };
-const base = { card: 'obsidian' as const, show: ['overnight', 'yesterday', 'month'] as const, hide: false, builtAt: Date.now(), now: Date.now() };
+const base = { card: 'night-bloom' as const, show: ['overnight', 'yesterday', 'month'] as const, hide: false, builtAt: Date.now(), now: Date.now() };
 
 describe('widget tree', () => {
   test('the widget file keeps the React Compiler off', () => {

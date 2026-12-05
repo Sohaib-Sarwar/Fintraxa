@@ -1,16 +1,16 @@
 /**
- * Net-worth card designs (owner, 2026-11-14): Obsidian (black brushed metal with a gold line, generated with
- * Higgsfield nano_banana_flash) plus the nature / night / space photos of the web sign-in page
+ * Net-worth card designs (owner, 2026-11-14; Obsidian removed 2026-12-05): the nature / night / space photos of the web sign-in page
  * (`public/auth-bg/*.webp`) and more leaf / greenery / starry-forest photos, all Unsplash License (credits in
  * `assets/cards/CREDITS.md`), center-cropped to the card ratio into `assets/cards/`. Photos get a soft dark scrim so white figures always read.
- * Add a design by adding an image here; the id is what the phone remembers (unknown ids fall back to Obsidian).
+ * Add a design by adding an image here; the id is what the phone remembers (an unknown or removed id falls back to
+ * DEFAULT_CARD, also on the saved preference: lib/store.ts).
  */
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StyleSheet, View } from 'react-native';
 import type { AccentPreset } from '@/ui/tokens';
 
-export type CardDesignId = 'obsidian' | 'monstera' | 'milkyway-mountains' | 'milkyway-clouds' | 'moon-sea' | 'moonlit-waves' | 'earth-space' | 'milkyway-ridge'
+export type CardDesignId = 'monstera' | 'milkyway-mountains' | 'milkyway-clouds' | 'moon-sea' | 'moonlit-waves' | 'earth-space' | 'milkyway-ridge'
   | 'violet-pines' | 'fern' | 'night-fern' | 'canopy-stars' | 'deep-leaves' | 'forest-milkyway' | 'night-palms'
   | 'night-bloom' | 'star-dust' | 'deep-field' | 'saturn' | 'solar-system' | 'jupiter' | 'fern-forest' | 'night-leaves' | 'bamboo' | 'foliage';
 
@@ -20,7 +20,6 @@ export type CardDesignId = 'obsidian' | 'monstera' | 'milkyway-mountains' | 'mil
  */
 export type CardDesign = { id: CardDesignId; name: string; source: number; scrim: boolean; accent: AccentPreset; ink?: 'dark'; mark?: boolean };
 export const CARD_DESIGNS: CardDesign[] = [
-  { id: 'obsidian', name: 'Obsidian', source: require('../../../assets/cards/obsidian.webp'), scrim: false, accent: 'champagne' },
   // The owner's own card images (Cards/ folder), used as supplied for this personal, non-commercial app (2026-11-15).
   // They carry their own marks, so the Fintraxa mark is hidden on them (`mark: false`).
   { id: 'night-bloom', name: 'Night Bloom', source: require('../../../assets/cards/night-bloom.webp'), scrim: true, accent: 'lavender' },
@@ -49,7 +48,10 @@ export const CARD_DESIGNS: CardDesign[] = [
   { id: 'milkyway-ridge', name: 'Night ridge', source: require('../../../assets/cards/milkyway-ridge.webp'), scrim: true, accent: 'glacier' },
 ];
 
-export const designOf = (id: string | null | undefined) => CARD_DESIGNS.find((d) => d.id === id) ?? CARD_DESIGNS[0];
+/** The design used when none (or a removed one) is saved. */
+export const DEFAULT_CARD: CardDesignId = 'night-bloom';
+export const isCardDesign = (id: unknown): id is CardDesignId => CARD_DESIGNS.some((d) => d.id === id);
+export const designOf = (id: string | null | undefined) => CARD_DESIGNS.find((d) => d.id === id) ?? CARD_DESIGNS.find((d) => d.id === DEFAULT_CARD)!;
 
 export function CardArt({ id }: { id: CardDesignId }) {
   const d = designOf(id);

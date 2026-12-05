@@ -24,7 +24,7 @@ import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, View
 import type { WidgetConfigurationScreenProps } from 'react-native-android-widget';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { CardDesignId } from '@/features/today/cardDesigns';
+import { DEFAULT_CARD, type CardDesignId } from '@/features/today/cardDesigns';
 import { haptic } from '@/lib/haptics';
 import { Text } from '@/ui/Text';
 import { ThemeProvider, useTheme } from '@/ui/theme';
@@ -56,7 +56,7 @@ function Settings({ widgetInfo, renderWidget, setResult }: WidgetConfigurationSc
   const insets = useSafeAreaInsets();
   const [cfg, setCfg] = useState<WidgetConfig | null>(null);
   const [data, setData] = useState<WidgetData | null>(null);
-  const [appCard, setAppCard] = useState<CardDesignId>('obsidian');
+  const [appCard, setAppCard] = useState<CardDesignId>(DEFAULT_CARD);
   const [saving, setSaving] = useState(false);
   const finished = useRef(false);
 
