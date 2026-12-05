@@ -14,8 +14,6 @@ Center-cropped to the card ratio (1.586:1) and resized to 1000 px wide.
 | forest-milkyway.webp | https://unsplash.com/photos/a-starry-night-sky-with-trees-nHk3obbJek8 |
 | night-palms.webp | Divam Suthar — https://unsplash.com/photos/palm-leaves-in-a-dark-moody-setting-yUPXgt2cQd4 |
 
-`obsidian.webp` was generated with Higgsfield (nano_banana_flash) for Fintraxa.
-
 ## Added 2026-11-15 (built by `scripts/build-card-art.mjs`)
 
 | File | Source | Licence |

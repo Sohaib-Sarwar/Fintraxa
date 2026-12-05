@@ -7,7 +7,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import type { AccentKey } from '@/ui/tokens';
-import type { CardDesignId } from '@/features/today/cardDesigns';
+import { DEFAULT_CARD, isCardDesign, type CardDesignId } from '@/features/today/cardDesigns';
 import type { RangeChoice } from './range';
 
 export type ThemePref = 'system' | 'dark' | 'light';
@@ -64,7 +64,7 @@ export const useApp = create<State>()(
       themePref: 'system',
       accent: 'lime',
       customAccent: '#7C9CFF',
-      cardDesign: 'obsidian',
+      cardDesign: DEFAULT_CARD,
       material: 'solid',
       glassClear: 0.5,
       range: { id: 'fy' },
@@ -96,7 +96,10 @@ export const useApp = create<State>()(
       name: 'fx.prefs.v1',
       storage: createJSONStorage(() => AsyncStorage),
       partialize: ({ hydrated: _h, set: _s, setTracks: _t, markOnboarded: _o, markBiometricAsked: _b, setLastSeen: _l, forgetUser: _f, ...rest }) => rest,
-      onRehydrateStorage: () => () => { useApp.setState({ hydrated: true }); },
+      // A card design that was removed (Obsidian, 2026-12-05) falls back to the default.
+      onRehydrateStorage: () => (state) => {
+        useApp.setState(state && !isCardDesign(state.cardDesign) ? { hydrated: true, cardDesign: DEFAULT_CARD } : { hydrated: true });
+      },
     },
   ),
 );
