@@ -114,8 +114,7 @@ export default function EntryEditor({ entry, onClose }) {
             ['Price (NAV)', hasUnits && nav !== null ? formatNumber(nav, 4) : null],
             ['Gross amount', gross !== null && net !== null ? formatCurrency(gross, 2) : null],
             ['CGT deducted', cgt ? formatCurrency(cgt, 2) : null],
-          ]}
-          reference={String(entry.id).slice(0, 8).toUpperCase()} />
+          ]} />
           </>
         ) : (
           <>

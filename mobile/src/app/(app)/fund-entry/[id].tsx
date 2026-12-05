@@ -73,7 +73,6 @@ export default function FundEntryReceipt() {
         amount: headline ? m(headline.abs()) : `${units(u.abs().toString())} units`,
         status: ENTRY[type] ?? String(e.original_label ?? type).replace(/_/g, ' '),
         rows,
-        reference: e.external_ref ? String(e.external_ref) : String(e.id).slice(0, 8).toUpperCase(),
       }}
     />
   );

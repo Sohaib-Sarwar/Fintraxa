@@ -53,9 +53,9 @@ export default function TransactionDetail() {
         subtitle: savings ? acct!.bank_name ?? undefined : undefined,
         amount: `${credit ? '+' : '−'}${rs(t.amount)}`,
         positive: credit,
+        negative: !credit && t.categories?.kind !== 'transfer',
         status: savings ? 'Savings profit' : KIND[t.categories?.kind ?? (credit ? 'active' : 'spend')] ?? (credit ? 'Income' : 'Expense'),
         rows,
-        reference: t.id.slice(0, 8).toUpperCase(),
       }}
     />
   );
