@@ -112,7 +112,7 @@ export default function TransactionEditor({ txn, onClose }) {
         {/* Receipt: also what "Download" captures. It shows what the fields below edit, nothing more. */}
         <Receipt boxRef={slip}
           label={account ? 'Profit received' : income ? 'Income' : 'Expense'}
-          tone={income ? 'pos' : 'neutral'}
+          tone={income ? 'pos' : cat?.kind === 'transfer' ? 'neutral' : 'neg'}
           amount={`${income ? '+' : '−'}${formatCurrency(shownAmount, 2)}`}
           date={receiptDate(f.date)}
           subject={account
@@ -121,8 +121,7 @@ export default function TransactionEditor({ txn, onClose }) {
           rows={[
             ...(split ? [['Gross profit', formatCurrency(Number(split.gross), 2)], [`Tax ${Math.round(rate * 100)}%`, `−${formatCurrency(Number(split.tax), 2)}`]] : []),
             ['Note', f.notes.trim()],
-          ]}
-          reference={String(txn.id).slice(0, 8).toUpperCase()} />
+          ]} />
           </>
         ) : (
           <>

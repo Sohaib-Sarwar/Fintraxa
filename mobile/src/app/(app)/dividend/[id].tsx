@@ -57,7 +57,6 @@ export default function DividendReceipt() {
         positive: true,
         status: d.dividend_type ? TYPE[d.dividend_type] : 'Cash dividend',
         rows,
-        reference: d.id.slice(0, 8).toUpperCase(),
       }}
     />
   );

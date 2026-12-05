@@ -3,8 +3,8 @@
  * receipt format for stocks, divs, funds"; income / expense use the bank-style slip in Receipt.tsx).
  * A formal receipt on black Apple glass (owner, 2026-11-14: "click to see the formal invoice like web"), shared by
  * income / expense, fund entries, stock trades and dividends: icon or logo, title, the amount big (signed, green for
- * money in), one status line, a dashed tear line, then the financial details as label / value rows, and a short
- * reference at the foot.
+ * money in), one status line, a dashed tear line, then the financial details as label / value rows (no reference
+ * line: owner, 2026-12-05).
  * `fill` (owner, 2026-11-15: "cover the available space, no scrolling"): the card takes the whole space it is given
  * and spreads its rows evenly down it. On a short screen or with large system fonts the rows scroll inside the card
  * instead of overflowing it (owner, 2026-11-26: receipts overflowed).
@@ -18,8 +18,8 @@ import type { ReceiptRow } from './Receipt';
 import { Text } from './Text';
 import { dark, font, space } from './tokens';
 
-export function ClassicReceipt({ icon, title, subtitle, amount, positive, status, rows, reference, fill = false }: {
-  icon: ReactNode; title: string; subtitle?: string; amount: string; positive?: boolean; status?: string; rows: ReceiptRow[]; reference?: string; fill?: boolean;
+export function ClassicReceipt({ icon, title, subtitle, amount, positive, status, rows, fill = false }: {
+  icon: ReactNode; title: string; subtitle?: string; amount: string; positive?: boolean; status?: string; rows: ReceiptRow[]; fill?: boolean;
 }) {
   const shown = rows.filter((r) => r.value !== '' && r.value !== null && r.value !== undefined);
   const list = shown.map((r, i) => (
@@ -47,7 +47,6 @@ export function ClassicReceipt({ icon, title, subtitle, amount, positive, status
           {list}
         </ScrollView>
       ) : list}
-      {reference ? <Text style={[styles.small, styles.ref, fill && { marginTop: space.sm }]} numberOfLines={1}>Ref · {reference}</Text> : null}
     </BlackGlass>
     </CaptureSafe.Provider>
   );
@@ -62,7 +61,6 @@ const styles = StyleSheet.create({
   top: { alignItems: 'center', gap: 6 },
   title: { color: GLASS_INK, fontFamily: font.bold, fontSize: 17, lineHeight: 22, textAlign: 'center', marginTop: 4, maxWidth: '100%' },
   subtitle: { color: GLASS_INK2, fontFamily: font.regular, fontSize: 12, lineHeight: 16, textAlign: 'center', maxWidth: '92%' },
-  small: { color: GLASS_INK2, fontFamily: font.regular, fontSize: 12 },
   amount: { fontFamily: font.numHeavy, fontSize: 34, lineHeight: 41, letterSpacing: -0.8, marginTop: 6, maxWidth: '100%' },
   status: { maxWidth: '100%', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.08)' },
   statusText: { color: GLASS_INK2, fontFamily: font.semibold, fontSize: 11.5 },
@@ -75,5 +73,4 @@ const styles = StyleSheet.create({
   labelStrong: { color: GLASS_INK, fontFamily: font.semibold },
   value: { flex: 1, color: GLASS_INK, fontFamily: font.semibold, fontSize: 13.5, lineHeight: 18, textAlign: 'right' },
   valueStrong: { fontFamily: font.numBold, fontSize: 15, lineHeight: 20 },
-  ref: { textAlign: 'center', marginTop: space.lg },
 });

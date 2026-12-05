@@ -45,7 +45,6 @@ export default function StockTradeReceipt() {
           { label: buy ? 'Net paid' : 'Net received', value: m(total), strong: true },
           ...(t.broker ? [{ label: 'Broker', value: BROKER[t.broker.toLowerCase()] ?? t.broker.toUpperCase() }] : []),
         ],
-        reference: t.id.slice(0, 8).toUpperCase(),
       }}
     />
   );
