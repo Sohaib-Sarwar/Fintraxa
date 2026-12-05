@@ -33,13 +33,16 @@ const when = (iso) => (iso ? new Date(iso).toLocaleString('en-GB', {
 const secs = (ms) => (ms === null || ms === undefined ? '' : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
+/** '2 stocks, 3 funds' — a kind with nothing asked for is left out. */
+const counts = (run) => [run.psx_requested ? plural(run.psx_updated ?? 0, 'stock') : null, run.mufap_requested ? plural(run.mufap_updated ?? 0, 'fund') : null]
+  .filter(Boolean).join(', ') || 'Nothing';
 const initial = { phase: 'idle', startedAt: null, steps: {}, run: null, message: null };
 function reducer(s, a) {
   const set = (id, v) => ({ ...s.steps, [id]: { ...s.steps[id], ...v } });
   switch (a.type) {
     case 'begin': return { ...initial, phase: 'running', startedAt: a.at, steps: { holdings: { state: 'active' } } };
     case 'holdings': {
-      const steps = { ...s.steps, holdings: { state: 'ok', ms: a.ms, note: `${plural(a.psx.length, 'stock')} · ${plural(a.funds.length, 'fund')}` } };
+      const steps = { ...s.steps, holdings: { state: 'ok', ms: a.ms, note: [a.psx.length ? plural(a.psx.length, 'stock') : null, a.funds.length ? plural(a.funds.length, 'fund') : null].filter(Boolean).join(' · ') || 'Nothing held' } };
       steps.psx = a.psx.length ? { state: 'active' } : { state: 'skip', note: 'No stocks held' };
       steps.mufap_tab1 = a.funds.length ? { state: 'active' } : { state: 'skip', note: 'No funds held' };
       steps.mufap_tab3 = a.funds.length ? { state: 'active' } : { state: 'skip', note: 'No funds held' };
@@ -88,7 +91,7 @@ function reducer(s, a) {
       const steps = Object.fromEntries(Object.entries(s.steps).map(([id, v]) => [id, v?.state === 'active' ? { state: 'skip', note: 'Not needed' } : v]));
       return {
         ...s, phase: 'done', run: a.run,
-        steps: { ...steps, save: { state: 'ok', note: `${plural(a.run.psx_updated ?? 0, 'stock')}, ${plural(a.run.mufap_updated ?? 0, 'fund')} updated` } },
+        steps: { ...steps, save: { state: 'ok', note: `${counts(a.run)} updated` } },
       };
     }
     case 'fail': return { ...s, phase: 'error', message: a.message };
@@ -163,7 +166,9 @@ export default function MarketPricesSettings() {
 
         {s.phase !== 'idle' && (
           <Box sx={{ mt: 2, display: 'grid', gap: 0.25 }} aria-live="polite">
-            {STEPS.map((st) => <StepRow key={st.id} label={st.label} step={s.steps[st.id]} pending={running} />)}
+            {/* Only the steps this run used (owner 2026-12-05: "only to the point"): nothing held of a kind, or a source
+                not needed, is not listed. */}
+            {STEPS.filter((st) => s.steps[st.id]?.state !== 'skip').map((st) => <StepRow key={st.id} label={st.label} step={s.steps[st.id]} pending={running} />)}
             {s.phase === 'done' && (
               <Typography sx={{ fontSize: '0.72rem', color: t.muted, mt: 1 }}>
                 Finished in <b style={{ color: t.ink }}>{secs(s.run?.duration_ms)}</b> · {when(s.run?.finished_at)}
@@ -350,7 +355,7 @@ function RunRow({ r }) {
       <Typography sx={{ fontSize: '0.78rem', fontWeight: 600, minWidth: 150 }}>{when(r.requested_at)}</Typography>
       <Typography sx={{ fontSize: '0.74rem', color: tone, fontWeight: 650, minWidth: 100 }}>{label}</Typography>
       <Typography sx={{ fontSize: '0.72rem', color: t.muted, flex: 1 }}>
-        Stocks {r.psx_updated}/{r.psx_requested} · Funds {r.mufap_updated}/{r.mufap_requested}
+        {[r.psx_requested ? `Stocks ${r.psx_updated}/${r.psx_requested}` : null, r.mufap_requested ? `Funds ${r.mufap_updated}/${r.mufap_requested}` : null].filter(Boolean).join(' · ')}
       </Typography>
       <Typography sx={{ fontFamily: FONT_NUM, fontSize: '0.72rem', color: t.muted }}>{secs(r.duration_ms)}</Typography>
     </Box>

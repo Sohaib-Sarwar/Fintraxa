@@ -11,7 +11,7 @@ import { useAvatarUrl, useProfile, useUid } from '@/data/queries';
 import { useAvatarUpload, useSaveProfile, validateProfile } from '@/features/me/avatar';
 import { RefreshChooser } from '@/features/me/RefreshChooser';
 import { ManagerPageReader } from '@/features/me/ManagerPageReader';
-import { RefreshProgress, mcbRead, nextProgress, startProgress, type Progress } from '@/features/me/RefreshProgress';
+import { RefreshProgress, nextProgress, startProgress, type Progress } from '@/features/me/RefreshProgress';
 import { RefreshReport } from '@/features/me/RefreshReport';
 import { designOf } from '@/features/today/cardDesigns';
 import { holdSession } from '@/lib/activity';
@@ -170,13 +170,12 @@ export default function Me() {
     setSheet('refresh');
     // MCB's page stops every server: the phone reads it first, in a hidden web view (APK only; owner 2026-12-04).
     const readMcb = Platform.OS !== 'web' && opts.scope !== 'psx' && await holdsMcbFunds().catch(() => false);
-    setRefresh({ running: true, progress: startProgress(readMcb) });
+    setRefresh({ running: true, progress: startProgress(opts.scope) });
     try {
       let page: ManagerPage | null = null;
       if (readMcb) {
         page = await new Promise<ManagerPage | null>((resolve) => { pageDone.current = resolve; setReadingMcb(true); });
         setReadingMcb(false);
-        setRefresh((s) => ({ ...s, progress: mcbRead(s.progress, !!page) }));
       }
       // Ticks as each step lands (owner, 2026-11-22: formal animation, no running commentary).
       const last = await refreshMyPrices((e) => {
