@@ -1,7 +1,8 @@
 /**
  * refresh-prices: latest prices for held stocks and funds, now.
  *
- *   1. what is held (market_refresh_targets: stocks with shares, funds with units) — one user's
+ *   1. what is held (market_refresh_targets: stocks with shares, funds with units on hand now, from the
+ *      ledger at every run, so a fund bought today is included and one redeemed is not) — one user's
  *      holdings when a user taps Refresh, everyone's when the schedule runs it (userId null)
  *   2. the market-data worker's POST /v1/quotes, in parallel:
  *        psx            one company page per held symbol
@@ -163,12 +164,9 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
       const m = f.slug ? index.get(f.slug) : null;
       // The manager comes from Fintraxa's own fund record when MUFAP's list doesn't give one (late feed, fund not
       // listed), so the managers' own price pages are always asked — no dependence on MUFAP (owner, 2026-11-22).
-      // held: units on hand now. Funds held before are refreshed too (a holder often buys back into them); the AI
-      // fallback and the run's status cover held funds only.
-      return { ...f, held: f.held !== false, mufapName: m?.fund_name ?? f.name, mufapCategory: m?.category ?? f.category ?? '', amc: m?.amc ?? f.amc_name ?? null, published: publishedPick(m) };
+      return { ...f, mufapName: m?.fund_name ?? f.name, mufapCategory: m?.category ?? f.category ?? '', amc: m?.amc ?? f.amc_name ?? null, published: publishedPick(m) };
     });
-    const heldOnly = funds.filter((f) => f.held);
-    emit({ type: 'holdings', ...step('holdings', tH), psx: symbols, funds: heldOnly.map((f) => f.name), history: funds.length - heldOnly.length });
+    emit({ type: 'holdings', ...step('holdings', tH), psx: symbols, funds: funds.map((f) => f.name) });
 
     // The phone's own read of a manager's page (MCB: a bot check stops every server reader). Checked; phonePage.js.
     const phone = { rows: [], managers: [] };
@@ -246,11 +244,11 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
           source: picked.source, slug: picked.source === 'amc' ? (picked.source_url ?? f.slug) : f.slug,
         });
       }
-      return { id: f.id, name: f.name, amc: f.amc, amc_code: f.amc_code ?? null, ...(f.held ? {} : { held: false }), ...(picked ?? { status: 'not_found' }) };
+      return { id: f.id, name: f.name, amc: f.amc, amc_code: f.amc_code ?? null, ...(picked ?? { status: 'not_found' }) };
     });
 
     // ── last resort: Gemini reads the official pages for whatever is still missing or behind (aiFallback.js) ──
-    const ai = await fillWithAi({ admin, userId, scheduled, research, now, emit, step, symbols, funds: heldOnly, psxRows, fundRows, fundResults, live, takeAi, google });
+    const ai = await fillWithAi({ admin, userId, scheduled, research, now, emit, step, symbols, funds, psxRows, fundRows, fundResults, live, takeAi, google });
 
     const tS = now();
     emit({ type: 'saving', psx: psxRows.length, funds: fundRows.length });
@@ -261,7 +259,7 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
     const mufapStatus = [t1Res?.status, t3Res?.status].filter(Boolean);
     const psxOk = !symbols.length || new Set(psxRows.map((r) => r.symbol)).size === symbols.length;
     const savedIds = new Set(fundRows.map((r) => r.fund_id));
-    const fundsOk = heldOnly.every((f) => savedIds.has(f.id));
+    const fundsOk = funds.every((f) => savedIds.has(f.id));
     const status = psxOk && fundsOk ? 'ok' : (psxRows.length || fundRows.length) ? 'partial' : 'failed';
     const aiQuote = new Map(ai.psx.map((q) => [q.symbol, q]));
     const quoted = new Set((psxRes?.quotes ?? []).map((q) => String(q.symbol).toUpperCase()));
@@ -296,7 +294,7 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
     const finished = {
       finished_at: new Date(now()).toISOString(), status, duration_ms: since(t0),
       psx_requested: symbols.length, psx_updated: new Set(psxRows.map((r) => r.symbol)).size,
-      mufap_requested: heldOnly.length, mufap_updated: heldOnly.filter((f) => savedIds.has(f.id)).length, details,
+      mufap_requested: funds.length, mufap_updated: funds.filter((f) => savedIds.has(f.id)).length, details,
     };
     const { data: row } = await admin.from('market_refresh_runs').update(finished).eq('id', run.id).select('*').single();
     emit({ type: 'done', run: row ?? { id: run.id, ...finished } });

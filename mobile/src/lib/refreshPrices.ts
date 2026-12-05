@@ -7,6 +7,7 @@ import { fetch } from 'expo/fetch';
 import { utf8Decode } from './crypto';
 import { env } from './env';
 import { requestSnapshotRun } from '@/data/queries';
+import { mcbHeld } from './mcbHeld';
 import { supabase } from './supabase';
 
 export type RefreshEvent =
@@ -23,11 +24,14 @@ export type RefreshOptions = { scope: RefreshScope; live: boolean };
 /** A manager's price page as the phone's browser saw it (ManagerPageReader → refresh-prices phonePage.js). */
 export type ManagerPage = { url: string; title?: string; tables?: string[][][]; text?: string };
 
-/** Has this user ever held an MCB / Alhamra fund? Then the phone reads MCB's page before refreshing. */
+/**
+ * Does this user hold units in an MCB / Alhamra fund now? Then the phone reads MCB's page before refreshing.
+ * Same rule as the server's market_refresh_targets: a position (account, fund, unit class) above 0.01 units.
+ */
 export async function holdsMcbFunds(): Promise<boolean> {
-  const { data } = await supabase.from('mf_ledger_entries').select('fund_id, mf_funds!inner(mf_amcs!inner(code))')
-    .eq('mf_funds.mf_amcs.code', 'mcb').limit(1);
-  return (data ?? []).length > 0;
+  const { data } = await supabase.from('mf_ledger_entries').select('account_id, fund_id, unit_class, unit_delta, mf_funds!inner(mf_amcs!inner(code))')
+    .eq('mf_funds.mf_amcs.code', 'mcb');
+  return mcbHeld((data ?? []) as { account_id: string; fund_id: string; unit_class: string | null; unit_delta: number | string | null }[]);
 }
 
 /** AI price reads a user gets per Pakistan day (refresh-prices AI_PRICE_LIMIT; counted in ai_usage, action 'prices'). */

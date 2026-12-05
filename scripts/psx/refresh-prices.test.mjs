@@ -523,18 +523,17 @@ test('refresh: the phone\'s read of MCB\'s page is saved, and Gemini is not aske
   assert.ok(run.details.amc.managers.some((m) => m.via === 'phone' && m.matched === 1));
 });
 
-test('funds held before are refreshed too; status and AI cover held funds only', async () => {
-  const old = { id: 'h1', name: 'Atlas Islamic Money Market Fund', category: 'Shariah Compliant Money Market', slug: 'atlas-islamic-money-market-fund', amc_name: 'Atlas Asset Management Limited', held: false };
-  const admin = fakeAdmin({ targets: { psx: [], funds: [old] } });
-  let asked = 0;
-  const research = async () => { asked += 1; return { text: '{}', hosts: [] }; };
-  const quotes = async (b) => (b.source === 'amc' ? { status: 'ok', funds: [{ name: old.name, amc: old.amc_name, price: 531.952, validity_date: '2026-12-04', kind: 'nav' }] } : { status: 'blocked', funds: [] });
-  const run = await refresh({ userId: 'u1', admin, quotes, research, now: fri2230 });
+test('funds = the targets (units held now): each one counts toward the run status', async () => {
+  const f = { id: 'h1', name: 'Atlas Islamic Money Market Fund', category: 'Shariah Compliant Money Market', slug: 'atlas-islamic-money-market-fund', amc_name: 'Atlas Asset Management Limited' };
+  const admin = fakeAdmin({ targets: { psx: [], funds: [f] } });
+  const quotes = async (b) => (b.source === 'amc' ? { status: 'ok', funds: [{ name: f.name, amc: f.amc_name, price: 531.952, validity_date: '2026-12-04', kind: 'nav' }] } : { status: 'blocked', funds: [] });
+  const events = [];
+  const run = await refresh({ userId: 'u1', admin, quotes, emit: (e) => events.push(e), now: fri2230 });
   assert.deepEqual(admin.saved[0].p_funds.map((r) => [r.fund_id, r.nav_date, r.price]), [['h1', '2026-12-04', 531.952]]);
-  assert.equal(asked, 0, 'no AI for a fund not held');
+  assert.deepEqual(events.find((e) => e.type === 'holdings').funds, [f.name]);
   assert.equal(run.status, 'ok');
-  assert.equal(run.mufap_requested, 0);
-  assert.equal(run.details.funds[0].held, false);
+  assert.equal(run.mufap_requested, 1);
+  assert.equal(run.mufap_updated, 1);
 });
 
 test('phone page: MCB\'s own layout (Fund Name | Date | NAV)', async () => {
