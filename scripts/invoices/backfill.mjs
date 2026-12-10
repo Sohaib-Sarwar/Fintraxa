@@ -4,8 +4,10 @@
  * Function's own code (`handle()`), so every stored field, title, check and error is exactly what an upload gives.
  *
  *   node scripts/invoices/backfill.mjs --user <username> --dir "<folder>"            plan only (writes nothing lasting)
- *   node scripts/invoices/backfill.mjs --user <username> --dir "<folder>" --apply    plan, then save — only if every
- *                                                                                       file matched cleanly
+ *   node scripts/invoices/backfill.mjs --user <username> --dir "<folder>" --apply    plan, then save
+ *   … --photos <file.json>   also invoices that exist only as a photo: [{ file (relative to --dir), kind, invoice_no,
+ *                            term | bill_month (YYYY-MM), issued_on, due_on, amount }] — fields read off the photo by a
+ *                            person; the photo itself is stored as a one-page PDF (photoPdf.mjs), unchanged.
  *
  * Needs VITE_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (in .env.local or the environment; never printed).
  * A file is linked only to the payment whose note carries its invoice / challan number and has no invoice yet;
@@ -17,12 +19,15 @@ import { randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { getDocumentProxy } from 'unpdf';
 import { loadEnv, requireEnv } from '../lib/env.mjs';
-import { handle, sha256Hex, STAGING, MAX_BYTES } from '../../supabase/functions/invoices/handler.js';
+import { handle, sha256Hex, STAGING, BUCKET, MAX_BYTES } from '../../supabase/functions/invoices/handler.js';
+import { invoiceTitle } from '../../src/lib/invoices/nust.js';
+import { photoToPdf } from './photoPdf.mjs';
 
 const arg = (name) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : null; };
 const username = arg('user');
 const dir = arg('dir');
 const apply = process.argv.includes('--apply');
+const photos = arg('photos');
 if (!username || !dir) { console.error('Usage: --user <username> --dir "<folder>" [--apply]'); process.exit(2); }
 
 const env = loadEnv();
@@ -88,13 +93,37 @@ for (const f of files) {
   plan.push({ name, path, title: r.title, txn: named[0], amount: r.invoice.amount });
 }
 
+// 1b. Photos: the person-read fields, the photo as a PDF, the same number match and duplicate checks.
+const FIELD = { kind: /^(nust_fee|hostel_rent|mess_bill)$/, invoice_no: /^[0-9]{3,12}$/, issued_on: /^\d{4}-\d{2}-\d{2}$/, due_on: /^\d{4}-\d{2}-\d{2}$/, amount: /^\d+(\.\d{1,2})?$/ };
+for (const x of photos ? JSON.parse(readFileSync(photos, 'utf8')) : []) {
+  const bad = Object.entries(FIELD).find(([k, re]) => !re.test(String(x[k] ?? '')));
+  if (bad || (x.kind === 'mess_bill' ? !/^\d{4}-\d{2}$/.test(x.bill_month ?? '') : !/^(Spring|Summer|Fall) \d{4}$/.test(x.term ?? ''))) {
+    skipped.push([x.file, `photo entry: bad ${bad ? bad[0] : 'term / bill_month'}`]); continue;
+  }
+  const bytes = await photoToPdf(readFileSync(join(dir, x.file)));
+  if (bytes.length > MAX_BYTES) { skipped.push([x.file, 'over 2 MB as a PDF']); continue; }
+  const sha = await sha256Hex(bytes);
+  const doc = { kind: x.kind, invoice_no: x.invoice_no, one_bill: null, term: x.term ?? null, bill_month: x.bill_month ?? null,
+    issued_on: x.issued_on, due_on: x.due_on, amount: x.amount, instalment_no: null, instalment_count: null };
+  const { data: m, error } = await admin.rpc('invoice_match', { p_user: userId, p_kind: doc.kind, p_invoice_no: doc.invoice_no, p_amount: doc.amount,
+    p_issued: doc.issued_on, p_due: doc.due_on, p_sha: sha });
+  if (error) { skipped.push([x.file, 'checking payments failed']); continue; }
+  const title = invoiceTitle(doc);
+  if (m?.duplicate) { skipped.push([x.file, `${title}: already saved`]); continue; }
+  const named = (m?.candidates ?? []).filter((c) => c.reason === 'invoice_no' && !c.has_document && !claimed.has(c.id));
+  if (named.length !== 1) { skipped.push([x.file, `${title}: ${named.length ? 'more than one payment names this number' : 'no payment names this number'}`]); continue; }
+  if (Number(named[0].amount) !== Number(doc.amount)) { skipped.push([x.file, `${title}: amount differs from the payment`]); continue; }
+  claimed.add(named[0].id);
+  plan.push({ name: `${x.file} (photo)`, photo: { doc, bytes, sha }, title, txn: named[0], amount: doc.amount });
+}
+
 const pad = (s, n) => String(s).padEnd(n);
 console.log(`\n${plan.length} to link, ${skipped.length} skipped\n`);
 for (const p of plan) console.log(`  ${pad(p.title, 38)} → ${p.txn.date}  Rs ${p.txn.amount}   (${p.name})`);
 if (skipped.length) { console.log('\nSkipped:'); for (const [n, why] of skipped) console.log(`  ${pad(n, 48)} ${why}`); }
 
 if (!apply) {
-  for (const p of plan) await unstage(p.path);
+  for (const p of plan) if (p.path) await unstage(p.path);
   console.log('\nPlan only — nothing saved. Add --apply to save.');
   process.exit(0);
 }
@@ -103,11 +132,26 @@ if (!apply) {
 let ok = 0;
 for (const p of plan) {
   try {
-    await handle({ ...deps, body: { action: 'save', storage_path: p.path, transaction_id: p.txn.id } });
+    if (p.photo) await savePhoto(p);
+    else await handle({ ...deps, body: { action: 'save', storage_path: p.path, transaction_id: p.txn.id } });
     ok += 1;
   } catch (e) {
-    await unstage(p.path);
+    if (p.path) await unstage(p.path);
     console.log(`  FAILED ${p.name}: ${e.message}`);
   }
 }
 console.log(`\nSaved and linked ${ok} of ${plan.length}.`);
+
+/** Store a photo invoice's PDF and link it, like the function's save() (file removed again if the link fails). */
+async function savePhoto({ photo: { doc, bytes, sha }, txn }) {
+  const objectPath = `${userId}/${randomUUID()}.pdf`;
+  const up = await admin.storage.from(BUCKET).upload(objectPath, bytes, { contentType: 'application/pdf', upsert: false });
+  if (up.error) throw new Error(`storage: ${up.error.message}`);
+  const { error } = await admin.rpc('invoice_attach', {
+    p_user: userId,
+    p_doc: { ...doc, bill_month: doc.bill_month ? `${doc.bill_month}-01` : null, title: invoiceTitle(doc), storage_path: objectPath,
+      bytes: bytes.length, sha256: sha, source: 'backfill' },
+    p_transaction_id: txn.id, p_paid_on: null, p_note: null,
+  });
+  if (error) { await admin.storage.from(BUCKET).remove([objectPath]).catch(() => {}); throw new Error(error.message); }
+}

@@ -199,7 +199,7 @@ export default function PassiveIncome() {
             <Box sx={{ position: isMobile ? 'relative' : 'absolute', inset: 0, height: isMobile ? 240 : '100%' }}>
               <FlowChart points={view === 'month' ? a.months : years} series={SERIES} seriesRows={pick === 'all'} height="100%" emptyText={`No ${pick === 'all' ? 'passive income' : VIEW_LABEL[pick].toLowerCase()} in ${label}`}
                 headline={(p) => ({ value: p.net, caption: `${pick === 'all' ? 'Passive income' : VIEW_LABEL[pick]} after tax` })}
-                rows={(p) => [...payerRows(payers?.[p.month]), { label: pick === 'mutual_funds' ? 'CGT' : 'Tax withheld', value: MONEY(p.tax), tone: 'muted' }]} />
+                rows={(p) => [...payerRows(payers?.[p.month]), { label: pick === 'mutual_funds' ? 'CGT' : 'Tax withheld', value: MONEY(p.tax), tone: 'muted', kind: 'tax' }]} />
             </Box>
           </Box>
         </Panel>

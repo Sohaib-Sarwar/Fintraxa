@@ -160,7 +160,7 @@ export default function SpendingInsights() {
             headline={(p) => (income
               ? { value: p.income, caption: category ? `Earned from ${category}` : 'Active income' }
               : { value: p.spent, caption: category ? `Spent on ${category}` : 'Spent' })}
-            rows={(p) => [{ label: 'Kept from income', value: MONEY(p.income - p.spent), tone: p.income - p.spent < 0 ? 'neg' : 'muted' }]} />
+            rows={(p) => [{ label: 'Kept from income', value: MONEY(p.income - p.spent), tone: p.income - p.spent < 0 ? 'neg' : 'muted', kind: 'kept' }]} />
         </Panel>
         <Panel sx={{ minHeight: isMobile ? 380 : 0 }}>
           <PanelHeader title={category ? `Share of all ${income ? 'active income' : 'spending'}` : 'By category'} right={<Typography sx={{ fontSize: '0.72rem', color: t.muted }}>{label}</Typography>} />
