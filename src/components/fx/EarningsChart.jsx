@@ -4,6 +4,7 @@ import { ResponsiveContainer, ComposedChart, Area, XAxis, YAxis, Tooltip } from 
 import { useFx, FONT_NUM, earningsColors } from './tokens';
 import { useWidth, useHoverLayer } from './hooks';
 import { HoverLayerHost, HoverPortal } from './HoverLayer';
+import { glassTipSx, tipInk } from './glassTip';
 import { formatCurrency, compactNumber } from '../../lib/formatters';
 
 const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -79,7 +80,7 @@ export default function EarningsChart({ months, height = 260, taxLabel = 'CGT' }
             dot={false} activeDot={<Ring color={c.gross} surface={t.surface} />} animationDuration={600} />
           {/* Net is drawn last so its hover card sits above both lines. */}
           <Area type="monotone" dataKey="net" name="Net" stroke={c.net} strokeWidth={3} fill="url(#fx-fill-n)" filter="url(#fx-glow-n)"
-            dot={false} activeDot={(p) => <HoverCard {...p} layer={layer} colors={c} surface={t.surface} taxLabel={taxLabel} chartWidth={width} key={`hc-${p.index}`} />} animationDuration={600} />
+            dot={false} activeDot={(p) => <HoverCard {...p} layer={layer} mode={mode} colors={c} surface={t.surface} taxLabel={taxLabel} chartWidth={width} key={`hc-${p.index}`} />} animationDuration={600} />
         </ComposedChart>
       </ResponsiveContainer>
       <HoverLayerHost ref={layerRef} />
@@ -98,14 +99,15 @@ function Ring({ cx, cy, color, surface }) {
  * large, gross and CGT small. The card sizes to its content (no fixed box),
  * inside a generous box anchored bottom-centre on the point.
  */
-function HoverCard({ layer, cx, cy, payload, colors, surface, taxLabel, chartWidth }) {
+function HoverCard({ layer, cx, cy, payload, mode, colors, surface, taxLabel, chartWidth }) {
   if (cx === undefined || cy === undefined || !payload) return null;
   const m = payload;
   const FW = 360;   // room the card may use; the card itself is only as wide as its text
   const FH = 220;
   const place = placeCard(cx, chartWidth, FW);
   const up = m.change === null ? null : m.change >= 0;
-  const muted = 'rgba(196,205,230,0.85)';
+  const k = tipInk(mode);
+  const muted = k.muted;
   const line = (label, value, color) => (
     <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 2, fontSize: '0.72rem', lineHeight: 1.6 }}>
       <Box component="span" sx={{ color: muted }}>{label}</Box>
@@ -117,22 +119,17 @@ function HoverCard({ layer, cx, cy, payload, colors, surface, taxLabel, chartWid
       <circle cx={cx} cy={cy} r={6.5} fill={surface} stroke={colors.net} strokeWidth={3} />
       <HoverPortal layer={layer} x={place.x} y={cy - FH - 16} width={FW} height={FH}>
         <Box sx={{ width: FW, height: FH, display: 'flex', alignItems: 'flex-end', justifyContent: place.justify }}>
-          <Box sx={{
-            position: 'relative', width: 'max-content', minWidth: 176, maxWidth: FW, boxSizing: 'border-box', borderRadius: '12px',
-            px: 1.75, pt: 1.25, pb: 1.25, bgcolor: colors.tip, color: '#fff', whiteSpace: 'nowrap',
-            border: `1px solid ${colors.tipBorder}`, boxShadow: '0 14px 32px -12px rgba(0,0,0,.6)', fontFamily: 'inherit',
-            '&::after': { content: '""', position: 'absolute', left: place.caret, bottom: -6, width: 12, height: 12, bgcolor: colors.tip, borderRight: `1px solid ${colors.tipBorder}`, borderBottom: `1px solid ${colors.tipBorder}`, transform: 'translateX(-50%) rotate(45deg)', borderRadius: '2px' },
-          }}>
+          <Box sx={{ minWidth: 176, ...glassTipSx(mode) }}>
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
-              <Typography sx={{ fontSize: '0.7rem', fontWeight: 600, color: 'rgba(255,255,255,0.9)' }}>
+              <Typography sx={{ fontSize: '0.7rem', fontWeight: 600, color: k.ink2 }}>
                 {m.title ?? `${MONTHS_LONG[Number(m.month.slice(5, 7)) - 1]} ${m.month.slice(0, 4)}`}
               </Typography>
               {up !== null && (
                 <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.4 }}>
-                  <Box sx={{ width: 16, height: 16, borderRadius: 999, display: 'grid', placeItems: 'center', bgcolor: 'rgba(255,255,255,0.12)' }}>
+                  <Box sx={{ width: 16, height: 16, borderRadius: 999, display: 'grid', placeItems: 'center', bgcolor: k.chip }}>
                     {up ? <NorthEastRounded sx={{ fontSize: 10 }} /> : <SouthEastRounded sx={{ fontSize: 10 }} />}
                   </Box>
-                  <Box component="span" sx={{ fontFamily: FONT_NUM, fontSize: '0.68rem', fontWeight: 650, color: up ? '#34d399' : '#f87171' }}>
+                  <Box component="span" sx={{ fontFamily: FONT_NUM, fontSize: '0.68rem', fontWeight: 650, color: up ? k.pos : k.neg }}>
                     {up ? '+' : '−'}{Math.abs(m.change).toFixed(2)}%
                   </Box>
                 </Box>
@@ -142,9 +139,9 @@ function HoverCard({ layer, cx, cy, payload, colors, surface, taxLabel, chartWid
               {formatCurrency(m.net, 2)}
             </Typography>
             <Typography sx={{ fontSize: '0.7rem', color: muted, mb: 0.75 }}>Net profit</Typography>
-            <Box sx={{ borderTop: '1px solid rgba(255,255,255,0.1)', pt: 0.6 }}>
-              {line('Gross', formatCurrency(m.gross, 2), colors.grossOnTip)}
-              {line(m.cgt < 0 ? `${taxLabel} refunded` : taxLabel, formatCurrency(Math.abs(m.cgt), 2), '#ffffff')}
+            <Box sx={{ borderTop: `1px solid ${k.rule}`, pt: 0.6 }}>
+              {line('Gross', formatCurrency(m.gross, 2), k.gross)}
+              {line(m.cgt < 0 ? `${taxLabel} refunded` : taxLabel, formatCurrency(Math.abs(m.cgt), 2), k.ink)}
             </Box>
           </Box>
         </Box>

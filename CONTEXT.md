@@ -73,7 +73,7 @@ Postgres (pg_cron)
 - Signed in, inside `AppLayout` (each route has its own ErrorBoundary + Suspense/PageSkeleton):
   - `/` (index) → `income-expense/Dashboard.jsx` — **Personal Finance is the root, not Home**
   - `/home` → `home/Dashboard.jsx` (net worth = funds + stocks + this month's savings)
-  - `/add-transaction`, `/transactions`, `/spending` (SpendingInsights), `/passive-income`, `/invoices` (`invoices/Invoices.jsx`, Finance sub-nav "Invoices")
+  - `/add-transaction`, `/transactions`, `/spending` (SpendingInsights), `/passive-income`
   - `/funds`, `/funds/{add,analytics,transactions,imports}` → `mutual-funds/MFSection.jsx` picks the page from the path; `/funds/imports/:id` → `ImportReview.jsx`
   - `/stocks`, `/stocks/{shares,transactions,dividends,analytics,research,tools}` → `psx-stocks/PSXSection.jsx`
   - `*` → `/home` signed in, `/` signed out; any app path signed out (`/funds`, …) → `/login`
@@ -91,9 +91,10 @@ Postgres (pg_cron)
 - **income-expense:** `Dashboard` (saved = active income − spending; passive beside it), `AddTransaction`
   (category grid, quick amounts), `Transactions`, `TransactionEditor` (receipt/edit/delete), `SpendingInsights`
   (spend or income), `PassiveIncome`, `SavingsAccountsDialog`, `CategoryBadge`, `TypeSwitch`, `passiveIcons`.
-- **invoices** (official NUST invoices, 2026-12-10): `Invoices` (search, type filter, download, delete, "Missing invoices" =
-  fee / hostel / mess expenses with no invoice → Attach), `UploadInvoiceDialog` (pick PDF → staged → `invoices` read → "Already
-  recorded / link / record new with paid date" → save), `parts.jsx` (`KindBadge`, `BottomSheet`, `DownloadChoice`), `format.js`.
+- **invoices** (official NUST invoices, 2026-12-10; no page of its own — owner removed the separate section): `UploadInvoiceDialog`
+  (one PDF → staged → `invoices` read → "Already recorded / link / record new with paid date" → save), `parts.jsx` (`KindBadge`,
+  glass `BottomSheet`, `DownloadChoice`: Receipt / Official invoice, no extra text), `format.js`. Bulk attach for an account:
+  `node scripts/invoices/backfill.mjs --user <username> --dir "<folder>" [--apply]` (service key; runs the function's own code).
   `TransactionEditor`: Download opens the Receipt / Official invoice bottom sheet when an invoice is linked; a fee / hostel / mess
   expense without one shows "Attach official invoice".
 - **mutual-funds:** `MFSection`, `Dashboard`, `AddFund` (statement upload or `mf_record_manual_entry`), `Analytics`
@@ -370,7 +371,7 @@ TanStack Query, Zustand, supabase-js. **Runs in Expo Go** (no MMKV/Skia/Sentry y
 | Path | What |
 |---|---|
 | `metro.config.js` | `@core/*` → `../src/lib/*` (**the web's own engine files, unchanged**); their bare imports (`decimal.js`) resolve from `mobile/node_modules` |
-| `features/invoices/invoices.ts`, `app/(app)/invoices.tsx`, `app/(app)/invoice-review.tsx`, `lib/saveInvoice.ts` | official invoices on the phone: Me › Documents › Official invoices (search, type chips, Download PDF / Open transaction / Delete, Missing invoices); smart Upload hands a NUST invoice (`doc-intake` kind `invoice`) to `invoice-review` (already recorded → link, else record new with paid date); receipts with an invoice ask Receipt / Official invoice (`ReceiptScreen invoice`). PDFs save through the Android folder picker (opens at the last folder; no storage permission), on /m as a browser download |
+| `features/invoices/invoices.ts`, `app/(app)/invoice-review.tsx`, `lib/saveInvoice.ts` | official invoices on the phone (no list screen of its own, removed 2026-12-10): smart Upload hands a NUST invoice (`doc-intake` kind `invoice`) to `invoice-review` (already recorded → link, else record new with paid date); receipts with an invoice ask Receipt / Official invoice in a smoky `GlassSheet` (`ReceiptScreen invoice`; the page sits in a `BlurTargetView`). PDFs save through the Android folder picker (opens at the last folder; no storage permission), on /m as a browser download |
 | `src/data/engines.ts` | the one typing seam over the JS engines (analyzeFunds/Stocks, nccpl, summarize, dividends, staleFeeds…) |
 | `src/data/queries.ts` | every read; keys mirror the web (`ie-all-transactions`, `mf-ledger`, `stock-transactions`, `psx-closes`, `['psx','stocks']`…); market JSON slimmed before caching |
 | `src/data/portfolio.ts`, `selectors.ts` | engine-backed views (same inputs as the web hooks) + pure screen figures (day change, Today, Money month, needs-you, since-last-looked; `withLiveMonth`: Invest bars' current month = the card's live value/invested) |
@@ -406,6 +407,8 @@ category glyphs map MUI names → MaterialIcons (`src/ui/categoryIcons.ts`, test
 ## Change log
 
 Newest first. One line per change: date, commit (or "data"), what and why. Data fixes name the user only by role.
+
+- 2026-12-10 — Owner feedback: (1) the separate Invoices section is gone (web `/invoices` page + Finance nav, multi-file upload, phone Me › Official invoices); invoices live on their transactions only (Download → Receipt / Official invoice; "Attach official invoice"). (2) Download choice is minimal glass from the bottom — two rows, no titles or sub-lines — phone `GlassSheet` (smoky), web glass `BottomSheet` (light / dark). (3) Every web line-chart hover card is Apple-style glass that follows the theme (`components/fx/glassTip.js`: blur + saturate, lit top edge; FlowChart / ValueChart / BenchmarkChart / EarningsChart / GrowthChart); rows name a tone (`pos` / `neg` / `muted`) instead of a dark-card colour. (4) Passive income All view hover = per-source totals only (no fund / stock / bank list). New `scripts/invoices/backfill.mjs` attaches a folder of invoice PDFs to one account through the function's own `handle()` (plan first; writes only clean one-to-one number matches).
 
 - 2026-12-10 — Passive income hover (owner): in a single-source view (Mutual funds, Dividends, Savings) the card no longer repeats the source's sum under the headline — headline, then who paid, then tax. `FlowChart seriesRows={false}`; the All view keeps its per-source rows. Also: `docs/worklog.md` (owner's dated work-log commits, documentation only) is on main; both repos now commit as the owner's personal GitHub account (repo-local git config).
 

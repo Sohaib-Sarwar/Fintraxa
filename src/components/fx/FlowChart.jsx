@@ -3,6 +3,7 @@ import { ResponsiveContainer, ComposedChart, Area, Line, XAxis, YAxis, Tooltip }
 import { useFx, FONT_NUM, earningsColors } from './tokens';
 import { useWidth, useHoverLayer } from './hooks';
 import { HoverLayerHost, HoverPortal } from './HoverLayer';
+import { glassTipSx, tipInk } from './glassTip';
 import { formatCurrency, compactNumber } from '../../lib/formatters';
 
 const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -25,7 +26,7 @@ function placeCard(cx, width, FW) {
  * series:   [{ key, label, color }]
  * headline: (point) => ({ value: number, caption: string, signed?: boolean })  the big figure
  * seriesRows: false hides the per-series rows (one series whose sum is already the headline)
- * rows:     (point) => [{ label, value: string, color?, icon?, muted? }]         extra rows after the series (icon: an
+ * rows:     (point) => [{ label, value: string, tone?: 'pos'|'neg'|'muted', color?, icon?, muted? }]         extra rows after the series (icon: an
  *           18px logo before the label, e.g. who paid; muted: a small grey note such as "+3 more")
  */
 const MONEY = (n) => formatCurrency(n, 2);
@@ -78,7 +79,7 @@ export default function FlowChart({ points, series, height = 260, headline, rows
           ))}
           {/* Invisible line along the highest series: its hover point anchors the card above every line. */}
           <Line dataKey="__top" stroke="transparent" dot={false} isAnimationActive={false} legendType="none"
-            activeDot={(p) => <Card {...p} layer={layer} colors={c} series={seriesRows ? series : []} headline={headline} rows={rows} fmt={fmt} chartWidth={width} key={`fc-${p.index}`} />} />
+            activeDot={(p) => <Card {...p} layer={layer} mode={mode} series={seriesRows ? series : []} headline={headline} rows={rows} fmt={fmt} chartWidth={width} key={`fc-${p.index}`} />} />
         </ComposedChart>
       </ResponsiveContainer>
       <HoverLayerHost ref={layerRef} />
@@ -91,11 +92,12 @@ function Ring({ cx, cy, color, surface }) {
   return <circle cx={cx} cy={cy} r={6.5} fill={surface} stroke={color} strokeWidth={3} />;
 }
 
-function Card({ layer, cx, cy, payload: p, colors, series, headline, rows, fmt, chartWidth }) {
+function Card({ layer, cx, cy, payload: p, mode, series, headline, rows, fmt, chartWidth }) {
   if (cx === undefined || cy === undefined || !p) return null;
   const FW = 360; const FH = 300;
   const place = placeCard(cx, chartWidth, FW);
-  const muted = 'rgba(196,205,230,0.85)';
+  const k = tipInk(mode);
+  const muted = k.muted;
   const head = headline ? headline(p) : null;
   const extra = rows ? rows(p) : [];
   const line = (label, value, color, dot, icon, key = label) => (
@@ -106,7 +108,7 @@ function Card({ layer, cx, cy, payload: p, colors, series, headline, rows, fmt, 
         {/* Long names (funds, accounts) end in an ellipsis instead of widening the card. */}
         <Box component="span" sx={{ maxWidth: 210, overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</Box>
       </Box>
-      <Box component="span" sx={{ fontFamily: FONT_NUM, fontWeight: 600, color: color ?? '#fff', letterSpacing: '-0.01em' }}>{value}</Box>
+      <Box component="span" sx={{ fontFamily: FONT_NUM, fontWeight: 600, color: color ?? k.ink, letterSpacing: '-0.01em' }}>{value}</Box>
     </Box>
   );
   const big = head ? `${head.signed && head.value > 0 ? '+' : head.value < 0 ? '−' : ''}${fmt(Math.abs(head.value))}` : null;
@@ -114,25 +116,21 @@ function Card({ layer, cx, cy, payload: p, colors, series, headline, rows, fmt, 
     <g style={{ pointerEvents: 'none' }}>
       <HoverPortal layer={layer} x={place.x} y={cy - FH - 16} width={FW} height={FH}>
         <Box sx={{ width: FW, height: FH, display: 'flex', alignItems: 'flex-end', justifyContent: place.justify }}>
-          <Box sx={{
-            position: 'relative', width: 'max-content', minWidth: 196, boxSizing: 'border-box', borderRadius: '12px', px: 1.75, py: 1.25,
-            bgcolor: colors.tip, color: '#fff', whiteSpace: 'nowrap', border: `1px solid ${colors.tipBorder}`, boxShadow: '0 14px 32px -12px rgba(0,0,0,.6)',
-            '&::after': { content: '""', position: 'absolute', left: place.caret, bottom: -6, width: 12, height: 12, bgcolor: colors.tip, borderRight: `1px solid ${colors.tipBorder}`, borderBottom: `1px solid ${colors.tipBorder}`, transform: 'translateX(-50%) rotate(45deg)', borderRadius: '2px' },
-          }}>
-            <Typography sx={{ fontSize: '0.7rem', fontWeight: 600, color: 'rgba(255,255,255,0.9)' }}>
+          <Box sx={{ minWidth: 196, ...glassTipSx(mode) }}>
+            <Typography sx={{ fontSize: '0.7rem', fontWeight: 600, color: k.ink2 }}>
               {p.title ?? (p.live ? 'This month so far' : `${MONTHS_LONG[Number(p.month.slice(5, 7)) - 1]} ${p.month.slice(0, 4)}`)}
             </Typography>
             {head && (
               <>
-                <Typography sx={{ fontFamily: FONT_NUM, fontSize: '1.3rem', fontWeight: 650, letterSpacing: '-0.03em', lineHeight: 1.2, mt: 0.5, color: head.value < 0 ? '#f87171' : '#fff' }}>{big}</Typography>
+                <Typography sx={{ fontFamily: FONT_NUM, fontSize: '1.3rem', fontWeight: 650, letterSpacing: '-0.03em', lineHeight: 1.2, mt: 0.5, color: head.value < 0 ? k.neg : k.ink }}>{big}</Typography>
                 <Typography sx={{ fontSize: '0.7rem', color: muted, mb: 0.75 }}>{head.caption}</Typography>
               </>
             )}
-            <Box sx={{ borderTop: head ? '1px solid rgba(255,255,255,0.1)' : 0, pt: head ? 0.6 : 0.25 }}>
-              {series.map((s) => { const raw = p[s.key]; const v = Number(raw) || 0; return line(s.label, raw === null || raw === undefined ? '—' : `${v < 0 ? '−' : ''}${fmt(Math.abs(v))}`, '#fff', s.color); })}
+            <Box sx={{ borderTop: head ? `1px solid ${k.rule}` : 0, pt: head ? 0.6 : 0.25 }}>
+              {series.map((s) => { const raw = p[s.key]; const v = Number(raw) || 0; return line(s.label, raw === null || raw === undefined ? '—' : `${v < 0 ? '−' : ''}${fmt(Math.abs(v))}`, k.ink, s.color); })}
               {extra.map((x, i) => (x.muted
                 ? <Typography key={`m-${i}`} sx={{ fontSize: '0.66rem', color: muted, pl: x.indent ? 3.25 : 0 }}>{x.label}</Typography>
-                : line(x.label, x.value, x.color, null, x.icon, x.key ?? x.label)))}
+                : line(x.label, x.value, x.tone ? k[x.tone === 'muted' ? 'ink2' : x.tone] : x.color, null, x.icon, x.key ?? x.label)))}
             </Box>
           </Box>
         </Box>

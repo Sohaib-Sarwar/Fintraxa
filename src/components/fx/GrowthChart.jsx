@@ -3,6 +3,7 @@ import { ResponsiveContainer, ComposedChart, Area, XAxis, YAxis, Tooltip } from 
 import { useFx, FONT_NUM, earningsColors } from './tokens';
 import { useWidth, useHoverLayer } from './hooks';
 import { HoverLayerHost, HoverPortal } from './HoverLayer';
+import { glassTipSx, tipInk } from './glassTip';
 import { formatCurrency, compactNumber } from '../../lib/formatters';
 
 const PRICED = { live: 'Value at live prices', close: 'Value at closing prices', trade: 'Value at your last trade price', mixed: 'Value at the last known prices' };
@@ -74,7 +75,7 @@ export default function GrowthChart({ points, height = 260, keys: keysIn, captio
           <Area type="monotone" dataKey={keys.secondary} name={keys.secondaryLabel} stroke={c.net} strokeWidth={3} fill="url(#gr-fill-i)" filter="url(#gr-glow-i)"
             dot={false} activeDot={<Ring color={c.net} surface={t.surface} />} animationDuration={600} />
           <Area type="monotone" dataKey={keys.primary} name={keys.primaryLabel} stroke={c.gross} strokeWidth={3} fill="url(#gr-fill-v)" filter="url(#gr-glow-v)"
-            dot={false} activeDot={(p) => <Card {...p} layer={layer} colors={c} surface={t.surface} keys={keys} caption={caption} chartWidth={width} key={`gc-${p.index}`} />} animationDuration={600} />
+            dot={false} activeDot={(p) => <Card {...p} layer={layer} mode={mode} colors={c} surface={t.surface} keys={keys} caption={caption} chartWidth={width} key={`gc-${p.index}`} />} animationDuration={600} />
         </ComposedChart>
       </ResponsiveContainer>
       <HoverLayerHost ref={layerRef} />
@@ -87,14 +88,15 @@ function Ring({ cx, cy, color, surface }) {
   return <circle cx={cx} cy={cy} r={6.5} fill={surface} stroke={color} strokeWidth={3} />;
 }
 
-function Card({ layer, cx, cy, payload: p, colors, surface, keys, caption, chartWidth }) {
+function Card({ layer, cx, cy, payload: p, mode, colors, surface, keys, caption, chartWidth }) {
   if (cx === undefined || cy === undefined || !p) return null;
   const FW = 360; const FH = 220;
   const place = placeCard(cx, chartWidth, FW);
   const primary = p[keys.primary] ?? 0;
   const secondary = p[keys.secondary] ?? 0;
   const pl = primary - secondary;
-  const muted = 'rgba(196,205,230,0.85)';
+  const k = tipInk(mode);
+  const muted = k.muted;
   const line = (label, value, color) => (
     <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 2, fontSize: '0.72rem', lineHeight: 1.6 }}>
       <Box component="span" sx={{ color: muted }}>{label}</Box>
@@ -106,19 +108,15 @@ function Card({ layer, cx, cy, payload: p, colors, surface, keys, caption, chart
       <circle cx={cx} cy={cy} r={6.5} fill={surface} stroke={colors.gross} strokeWidth={3} />
       <HoverPortal layer={layer} x={place.x} y={cy - FH - 16} width={FW} height={FH}>
         <Box sx={{ width: FW, height: FH, display: 'flex', alignItems: 'flex-end', justifyContent: place.justify }}>
-          <Box sx={{
-            position: 'relative', width: 'max-content', minWidth: 176, boxSizing: 'border-box', borderRadius: '12px', px: 1.75, py: 1.25,
-            bgcolor: colors.tip, color: '#fff', whiteSpace: 'nowrap', border: `1px solid ${colors.tipBorder}`, boxShadow: '0 14px 32px -12px rgba(0,0,0,.6)',
-            '&::after': { content: '""', position: 'absolute', left: place.caret, bottom: -6, width: 12, height: 12, bgcolor: colors.tip, borderRight: `1px solid ${colors.tipBorder}`, borderBottom: `1px solid ${colors.tipBorder}`, transform: 'translateX(-50%) rotate(45deg)', borderRadius: '2px' },
-          }}>
-            <Typography sx={{ fontSize: '0.7rem', fontWeight: 600, color: 'rgba(255,255,255,0.9)' }}>
+          <Box sx={{ minWidth: 176, ...glassTipSx(mode) }}>
+            <Typography sx={{ fontSize: '0.7rem', fontWeight: 600, color: k.ink2 }}>
               {p.title ?? (p.live ? 'Today' : `${MONTHS_LONG[Number(p.month.slice(5, 7)) - 1]} ${p.month.slice(0, 4)}`)}
             </Typography>
             <Typography sx={{ fontFamily: FONT_NUM, fontSize: '1.3rem', fontWeight: 650, letterSpacing: '-0.03em', lineHeight: 1.2, mt: 0.5 }}>{formatCurrency(primary, 2)}</Typography>
             <Typography sx={{ fontSize: '0.7rem', color: muted, mb: 0.75 }}>{caption ?? PRICED[p.priced] ?? (p.live ? 'Value at live price' : keys.primaryLabel)}</Typography>
-            <Box sx={{ borderTop: '1px solid rgba(255,255,255,0.1)', pt: 0.6 }}>
-              {line(keys.secondaryLabel, formatCurrency(secondary, 2), '#7fe3f2')}
-              {line(keys.diffLabel, `${pl >= 0 ? '+' : '−'}${formatCurrency(Math.abs(pl), 2)}`, pl >= 0 ? '#34d399' : '#f87171')}
+            <Box sx={{ borderTop: `1px solid ${k.rule}`, pt: 0.6 }}>
+              {line(keys.secondaryLabel, formatCurrency(secondary, 2), k.net)}
+              {line(keys.diffLabel, `${pl >= 0 ? '+' : '−'}${formatCurrency(Math.abs(pl), 2)}`, pl >= 0 ? k.pos : k.neg)}
             </Box>
           </Box>
         </Box>
