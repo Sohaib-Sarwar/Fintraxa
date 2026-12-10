@@ -123,6 +123,15 @@ test('hostel rent invoice: kind, hostel name, title, note', () => {
   assert.equal(invoiceNote(r), 'Fall 2031 hostel rent · Invoice 0600001');
 });
 
+test('mess bill downloaded again after payment: "Grand Total 0.00" reprint records the bill from its items', () => {
+  const paid = MESS().map((l) => (l.cells[0].text === 'Grand Total' ? L('Grand Total', '0.00') : l));
+  const inv = parseNustInvoice(paid);
+  assert.equal(inv.kind, 'mess_bill');
+  assert.equal(inv.amount, '12500');
+  const empty = MESS().map((l) => (l.cells[0].text === 'Grand Total' ? L('Grand Total', '0.00') : l.cells[0].text === 'Mess Bill' ? L('Mess Bill', '0.00') : l));
+  assert.throws(() => parseNustInvoice(empty), (e) => e.code === 'nust_amount', 'nothing billed at all is still refused');
+});
+
 test('mess bill: challan, month from the due date, hostel; both contact styles recognised', () => {
   for (const contact of ['adhostelsmessing@nust.edu.pk', 'nusthostelmessbills@gmail.com']) {
     const r = parseNustInvoice(MESS(contact));

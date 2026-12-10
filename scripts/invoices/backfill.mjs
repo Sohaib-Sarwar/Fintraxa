@@ -9,7 +9,8 @@
  *                            term | bill_month (YYYY-MM), issued_on, due_on, amount }] — fields read off the photo by a
  *                            person; the photo itself is stored as a one-page PDF (photoPdf.mjs), unchanged.
  *
- * Needs VITE_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (in .env.local or the environment; never printed).
+ * Needs the project URL (SUPABASE_URL or VITE_SUPABASE_URL) and the secret key (SUPABASE_SECRET_KEY, or the legacy
+ * SUPABASE_SERVICE_ROLE_KEY) in .env.local or the environment; never printed.
  * A file is linked only to the payment whose note carries its invoice / challan number and has no invoice yet;
  * files that are not invoices, duplicates and already-saved invoices are listed and skipped. No new expenses are made.
  */
@@ -31,20 +32,27 @@ const photos = arg('photos');
 if (!username || !dir) { console.error('Usage: --user <username> --dir "<folder>" [--apply]'); process.exit(2); }
 
 const env = loadEnv();
-requireEnv(env, 'VITE_SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY');
-const admin = createClient(env.VITE_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+env.SUPABASE_URL ??= env.VITE_SUPABASE_URL;
+env.SUPABASE_SECRET_KEY ??= env.SUPABASE_SERVICE_ROLE_KEY;
+requireEnv(env, 'SUPABASE_URL', 'SUPABASE_SECRET_KEY');
+const admin = createClient(env.SUPABASE_URL, env.SUPABASE_SECRET_KEY, { auth: { persistSession: false } });
 
 const { data: prof, error: pe } = await admin.from('profiles').select('user_id').eq('username', username).maybeSingle();
 if (pe || !prof) { console.error(`No account with username "${username}".`); process.exit(1); }
 const userId = prof.user_id;
 
+let lastStorageError = null;
 const deps = {
   userId,
   download: async (bucket, path) => {
     const { data, error } = await admin.storage.from(bucket).download(path);
     return error || !data ? null : new Uint8Array(await data.arrayBuffer());
   },
-  upload: (bucket, path, bytes) => admin.storage.from(bucket).upload(path, bytes, { contentType: 'application/pdf', upsert: false }),
+  upload: async (bucket, path, bytes) => {
+    const r = await admin.storage.from(bucket).upload(path, bytes, { contentType: 'application/pdf', upsert: false });
+    lastStorageError = r.error ? r.error.message : null;   // the function's message is generic; the script shows the cause
+    return r;
+  },
   remove: async (bucket, paths) => { await admin.storage.from(bucket).remove(paths); },
   rpc: (fn, args) => admin.rpc(fn, args),
   getTransaction: async (id) => {
@@ -110,7 +118,9 @@ for (const x of photos ? JSON.parse(readFileSync(photos, 'utf8')) : []) {
   if (error) { skipped.push([x.file, 'checking payments failed']); continue; }
   const title = invoiceTitle(doc);
   if (m?.duplicate) { skipped.push([x.file, `${title}: already saved`]); continue; }
-  const named = (m?.candidates ?? []).filter((c) => c.reason === 'invoice_no' && !c.has_document && !claimed.has(c.id));
+  let named = (m?.candidates ?? []).filter((c) => c.reason === 'invoice_no' && !c.has_document && !claimed.has(c.id));
+  // One portal invoice number can cover two payments (Fall 2023: fee and hostel); the exact amount tells them apart.
+  if (named.length > 1) named = named.filter((c) => Number(c.amount) === Number(doc.amount));
   if (named.length !== 1) { skipped.push([x.file, `${title}: ${named.length ? 'more than one payment names this number' : 'no payment names this number'}`]); continue; }
   if (Number(named[0].amount) !== Number(doc.amount)) { skipped.push([x.file, `${title}: amount differs from the payment`]); continue; }
   claimed.add(named[0].id);
@@ -137,7 +147,8 @@ for (const p of plan) {
     ok += 1;
   } catch (e) {
     if (p.path) await unstage(p.path);
-    console.log(`  FAILED ${p.name}: ${e.message}`);
+    console.log(`  FAILED ${p.name}: ${e.message}${lastStorageError ? ` (${lastStorageError})` : ''}`);
+    lastStorageError = null;
   }
 }
 console.log(`\nSaved and linked ${ok} of ${plan.length}.`);

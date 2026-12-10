@@ -83,7 +83,8 @@ async function readStaged(deps, storagePath) {
 
   let pdf;
   try {
-    pdf = await deps.openPdf(bytes);
+    // pdf.js takes ownership of (detaches) the buffer it is given; it reads a copy so the original can still be saved.
+    pdf = await deps.openPdf(bytes.slice());
   } catch (e) {
     await drop();
     if (e?.name === 'PasswordException') return { unknown: { kind: 'unknown', reason: 'password', message: 'NUST invoices are not password-protected. Upload the invoice PDF from the NUST portal.' } };

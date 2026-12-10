@@ -13,6 +13,7 @@
     "verify": "npm run lint && npm run test && npm run build",
     "test:private": "node --test \"tests/private/*.test.mjs\"",
     "test:integration": "node scripts/mf-integration-test.mjs",
+    "test:integration:invoices": "node scripts/invoices/invoices-integration-test.mjs",
     "deploy:edge": "npx supabase@2 functions deploy mf-import --project-ref qrekpudclwesajfhrokv --use-api"
   },
   "dependencies": {
