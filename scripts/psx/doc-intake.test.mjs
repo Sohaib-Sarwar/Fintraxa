@@ -121,6 +121,24 @@ test('a trade confirmation is read and then deleted from storage (nothing kept t
   assert.deepEqual(removed, [PATH]);
 });
 
+const NUST_MESS = [
+  L(['Challan #', 21], ['223344', 241]), L(['Due Date', 21], ['2031-10-09', 217]), L(['Issuance Date', 21], ['2031-09-27', 217]),
+  L(['Hostel', 21], ['Liaquat Hostel', 199]), L(['Description', 21], ['Amount (Rs.)', 206]), L(['Mess Bill', 21], ['12500.0', 233]),
+  L(['Refundable Security', 21]), L(['Grand Total', 21], ['12500.0', 233]), L(['adhostelsmessing@nust.edu.pk', 91]),
+];
+
+test('a NUST invoice is recognised and KEPT (handed to the invoices function); a half-readable one is explained', async () => {
+  const { d, removed } = deps({ openPdf: async () => fakePdf(NUST_MESS) });
+  const r = await handle(d);
+  assert.equal(r.kind, 'invoice');
+  assert.deepEqual([r.invoice.kind, r.invoice.invoice_no, r.invoice.bill_month, r.title], ['mess_bill', '223344', '2031-10', 'Mess Bill – October 2031']);
+  assert.equal(r.storage_path, PATH);
+  assert.deepEqual(removed, []);
+  const broken = classify({ pages: [NUST_MESS.filter((l) => !/^Due Date/.test(l.cells[0].text))], text: '' });
+  assert.deepEqual([broken.kind, broken.reason], ['unknown', 'nust_layout']);
+  assert.match(broken.message, /due date/i);
+});
+
 test('password-protected PDFs ask for the password and keep the file for the retry', async () => {
   const locked = async () => { throw Object.assign(new Error('pw'), { name: 'PasswordException' }); };
   const first = deps({ openPdf: locked });

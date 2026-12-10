@@ -22,6 +22,7 @@ const LOAD = {
   txns: () => import('./features/income-expense/Transactions'),
   passive: () => import('./features/income-expense/PassiveIncome'),
   spending: () => import('./features/income-expense/SpendingInsights'),
+  invoices: () => import('./features/invoices/Invoices'),
   mf: () => import('./features/mutual-funds/MFSection'),
   mfReview: () => import('./features/mutual-funds/ImportReview'),
   psx: () => import('./features/psx-stocks/PSXSection'),
@@ -33,6 +34,7 @@ const AddTransaction = lazy(LOAD.add);
 const Transactions = lazy(LOAD.txns);
 const PassiveIncome = lazy(LOAD.passive);
 const SpendingInsights = lazy(LOAD.spending);
+const Invoices = lazy(LOAD.invoices);
 /* The Funds and Stocks sub-pages are no longer routed to their leaf
    components. Each section wrapper owns its own paths so that the URL and the
    mobile carousel stay in step — see MFSection / PSXSection. The wrappers lazy
@@ -127,6 +129,7 @@ export default function App() {
           <Route path="transactions" element={page(Transactions, 'list')} />
           <Route path="spending" element={page(SpendingInsights)} />
           <Route path="passive-income" element={page(PassiveIncome)} />
+          <Route path="invoices" element={page(Invoices, 'list')} />
           {/* Mutual Funds — every path renders the section, which picks the page */}
           <Route path="funds" element={page(MFSection)} />
           <Route path="funds/add" element={page(MFSection)} />

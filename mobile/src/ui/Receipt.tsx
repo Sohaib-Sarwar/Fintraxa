@@ -17,17 +17,18 @@
 import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { haptic } from '@/lib/haptics';
 import { SAVED_TO, saveViewAsImage } from '@/lib/saveImage';
 import { GLASS_INK, GLASS_INK2, GLASS_LINE } from './BlackGlass';
 import { EmptyState, Skeleton, toast } from './feedback';
-import { CircleCheck, Download } from './icons';
+import { CircleCheck, Download, FileText, ReceiptText } from './icons';
 import { ClassicReceipt } from './ClassicReceipt';
 import { CaptureSafe } from './Logos';
 import { CircleButton } from './primitives';
 import { Screen } from './Screen';
+import { Sheet } from './Sheet';
 import { Text } from './Text';
 import { useTheme } from './theme';
 import { dark, font, space } from './tokens';
@@ -42,34 +43,41 @@ const NOTCH = 18;
 export type ReceiptProps = {
   icon: ReactNode; title: string; subtitle?: string; amount: string; positive?: boolean; negative?: boolean; status?: string;
   rows: ReceiptRow[];
+  /**
+   * The formal look, same as the web receipt (owner, 2026-12-10: fund receipts "like the web, without the Fintraxa
+   * logo"): name only in the brand bar, "TRANSACTION RECEIPT", the status as a small uppercase caption above a smaller
+   * amount, a plain rule instead of the ticket notches, squarer corners.
+   */
+  formal?: boolean;
 };
 
 /** An expense's amount (owner, 2026-12-05: "expense in dark red"); the same red as the web receipt. */
 export const EXPENSE_RED = '#D32F2F';
 const isNote = (r: ReceiptRow) => /^notes?$/i.test(r.label);
 
-export function Receipt({ icon, title, subtitle, amount, positive, negative, status, rows }: ReceiptProps) {
+export function Receipt({ icon, title, subtitle, amount, positive, negative, status, rows, formal = false }: ReceiptProps) {
   const p = useTheme();
   const filled = rows.filter((r) => r.value !== '' && r.value !== null && r.value !== undefined);
   const shown = filled.filter((r) => !isNote(r));
   const notes = filled.filter(isNote);
   return (
     <CaptureSafe.Provider value>
-      <View style={styles.slip}>
+      <View style={[styles.slip, formal && styles.slipFormal]}>
         <LinearGradient colors={['#151517', '#0C0C0D']} start={{ x: 0, y: 0 }} end={{ x: 0.4, y: 1 }} style={StyleSheet.absoluteFill} />
 
         <View style={styles.brand}>
-          <Image source={MARK} style={styles.mark} resizeMode="contain" accessibilityIgnoresInvertColors />
+          {formal ? null : <Image source={MARK} style={styles.mark} resizeMode="contain" accessibilityIgnoresInvertColors />}
           <Text style={styles.brandName}>Fintraxa</Text>
-          <Text style={styles.brandTag}>RECEIPT</Text>
+          <Text style={styles.brandTag}>{formal ? 'TRANSACTION RECEIPT' : 'RECEIPT'}</Text>
         </View>
 
         <View style={styles.hero}>
           {icon}
           <Text style={styles.title} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
           {subtitle ? <Text style={styles.subtitle} numberOfLines={2}>{subtitle}</Text> : null}
-          <Text style={[styles.amount, { color: positive ? dark.pos : negative ? EXPENSE_RED : GLASS_INK }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{amount}</Text>
-          {status ? (
+          {formal && status ? <Text style={styles.caption} numberOfLines={1}>{status.toUpperCase()}</Text> : null}
+          <Text style={[styles.amount, formal && styles.amountFormal, { color: positive ? dark.pos : negative ? EXPENSE_RED : GLASS_INK }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{amount}</Text>
+          {!formal && status ? (
             <View style={styles.status}>
               <CircleCheck size={14} color={positive ? dark.pos : GLASS_INK2} strokeWidth={2.2} />
               <Text style={styles.statusText} numberOfLines={1}>{status}</Text>
@@ -77,11 +85,13 @@ export function Receipt({ icon, title, subtitle, amount, positive, negative, sta
           ) : null}
         </View>
 
-        <View style={styles.perforation}>
-          <View style={[styles.notch, { left: -NOTCH / 2, backgroundColor: p.bg }]} />
-          <View style={styles.dashes}>{Array.from({ length: 26 }, (_, i) => <View key={i} style={styles.dash} />)}</View>
-          <View style={[styles.notch, { right: -NOTCH / 2, backgroundColor: p.bg }]} />
-        </View>
+        {formal ? <View style={styles.rule} /> : (
+          <View style={styles.perforation}>
+            <View style={[styles.notch, { left: -NOTCH / 2, backgroundColor: p.bg }]} />
+            <View style={styles.dashes}>{Array.from({ length: 26 }, (_, i) => <View key={i} style={styles.dash} />)}</View>
+            <View style={[styles.notch, { right: -NOTCH / 2, backgroundColor: p.bg }]} />
+          </View>
+        )}
 
         <View style={styles.details}>
           {shown.map((r, i) => (
@@ -107,18 +117,43 @@ export function Receipt({ icon, title, subtitle, amount, positive, negative, sta
  * A receipt screen: back, "Receipt", a download button at the top right, the slip. Loading and not-found states
  * too, so every receipt behaves the same. `file`: the downloaded image's name (receiptFileName).
  */
-export function ReceiptScreen({ receipt, file, loading, missing, classic = false }: {
+export function ReceiptScreen({ receipt, file, loading, missing, classic = false, formal = false, invoice }: {
   receipt: ReceiptProps | null; file: string; loading?: boolean; missing?: { title: string; body: string };
   /** The earlier full-screen black-glass look (stock trades, dividends, fund entries — owner, 2026-11-28). */
   classic?: boolean;
+  /** The formal slip (see `ReceiptProps.formal`). */
+  formal?: boolean;
+  /**
+   * An official invoice linked to this record (owner, 2026-12-10): Download then asks "Receipt" or "Official
+   * invoice" in a bottom sheet. `save` stores the PDF and says whether it was saved.
+   */
+  invoice?: { title: string; sub: string; save: () => Promise<'saved' | 'cancelled'> } | null;
 }) {
   const p = useTheme();
   const insets = useSafeAreaInsets();
   const shot = useRef<ComponentRef<typeof View>>(null);
   const [busy, setBusy] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+
+  const saveInvoice = async () => {
+    if (busy || !invoice) return;
+    setBusy(true);
+    try {
+      const r = await invoice.save();
+      setChoosing(false);
+      if (r === 'saved') { haptic.success(); toast(`${invoice.title} saved`); }
+    } catch (e) {
+      console.warn('[receipt] invoice download failed', e);
+      toast('Could not save the invoice. Try again.', { tone: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const download = async () => {
     if (busy || !receipt) return;
+    if (invoice && !choosing) { haptic.tick(); setChoosing(true); return; }
+    setChoosing(false);
     setBusy(true);
     try {
       const r = await saveViewAsImage(shot.current, file);
@@ -132,7 +167,14 @@ export function ReceiptScreen({ receipt, file, loading, missing, classic = false
     }
   };
 
-  const right = receipt ? <CircleButton icon={Download} label="Download receipt" onPress={download} active={busy} /> : undefined;
+  const right = receipt ? <CircleButton icon={Download} label={invoice ? 'Download' : 'Download receipt'} onPress={download} active={busy} /> : undefined;
+  const sheet = invoice ? (
+    <Sheet open={choosing} onClose={() => setChoosing(false)} title="Download" scroll={false}>
+      <Text variant="caption" tone="muted" style={{ marginBottom: space.md }}>Choose what to save</Text>
+      <SheetChoice icon={<ReceiptText size={20} color={p.ink} />} title="Receipt" sub={`This record as an image · ${SAVED_TO}`} onPress={download} disabled={busy} />
+      <SheetChoice icon={<FileText size={20} color={p.ink} />} title="Official invoice" sub={invoice.sub} onPress={saveInvoice} disabled={busy} busy={busy} />
+    </Sheet>
+  ) : null;
   if (!receipt) {
     return (
       <Screen back title="Receipt">
@@ -151,6 +193,7 @@ export function ReceiptScreen({ receipt, file, loading, missing, classic = false
             <ClassicReceipt fill {...receipt} />
           </View>
         </View>
+        {sheet}
       </Screen>
     );
   }
@@ -158,13 +201,32 @@ export function ReceiptScreen({ receipt, file, loading, missing, classic = false
     <Screen back title="Receipt" right={right} bottomSpace={space.lg}>
       {/* What Download saves: the slip on a thin margin of the screen colour. */}
       <View ref={shot} collapsable={false} style={[styles.shot, { backgroundColor: p.bg }]}>
-        <Receipt {...receipt} />
+        <Receipt {...receipt} formal={formal || receipt.formal} />
       </View>
+      {sheet}
     </Screen>
   );
 }
 
+/** One row of the download sheet: icon tile, title, a line under it. */
+function SheetChoice({ icon, title, sub, onPress, disabled, busy }: { icon: ReactNode; title: string; sub: string; onPress: () => void; disabled?: boolean; busy?: boolean }) {
+  const p = useTheme();
+  return (
+    <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={`${title}. ${sub}`} accessibilityState={{ disabled, busy }}
+      style={({ pressed }) => [styles.choice, { backgroundColor: p.surface2, opacity: disabled && !busy ? 0.5 : pressed ? 0.8 : 1 }]}>
+      <View style={[styles.choiceIcon, { backgroundColor: p.surface3 }]}>{icon}</View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text variant="bodyStrong" numberOfLines={1}>{title}</Text>
+        <Text variant="caption" tone="muted" numberOfLines={1}>{sub}</Text>
+      </View>
+      {busy ? <ActivityIndicator color={p.muted} /> : null}
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
+  choice: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md, borderRadius: 18, marginBottom: space.sm },
+  choiceIcon: { width: 42, height: 42, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
   shot: { marginHorizontal: -space.sm, padding: space.sm },
   shotFill: { flex: 1 },
   slip: { borderRadius: 24, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.12)', backgroundColor: '#0E0E10' },
@@ -179,6 +241,10 @@ const styles = StyleSheet.create({
   status: { flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: '100%', marginTop: 2, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.07)' },
   statusText: { color: GLASS_INK2, fontFamily: font.semibold, fontSize: 11.5, flexShrink: 1 },
   perforation: { height: NOTCH, justifyContent: 'center' },
+  slipFormal: { borderRadius: 14 },
+  caption: { color: GLASS_INK2, fontFamily: font.semibold, fontSize: 10.5, letterSpacing: 1, marginTop: space.sm, maxWidth: '100%' },
+  amountFormal: { fontFamily: font.numMedium, fontSize: 26, lineHeight: 32, letterSpacing: -0.4, marginTop: 2 },
+  rule: { marginHorizontal: space.lg, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: GLASS_LINE },
   notch: { position: 'absolute', top: 0, width: NOTCH, height: NOTCH, borderRadius: NOTCH / 2 },
   dashes: { flexDirection: 'row', justifyContent: 'space-between', marginHorizontal: NOTCH, overflow: 'hidden' },
   dash: { width: 6, height: 1.5, borderRadius: 1, backgroundColor: 'rgba(255,255,255,0.18)' },

@@ -73,7 +73,7 @@ Postgres (pg_cron)
 - Signed in, inside `AppLayout` (each route has its own ErrorBoundary + Suspense/PageSkeleton):
   - `/` (index) → `income-expense/Dashboard.jsx` — **Personal Finance is the root, not Home**
   - `/home` → `home/Dashboard.jsx` (net worth = funds + stocks + this month's savings)
-  - `/add-transaction`, `/transactions`, `/spending` (SpendingInsights), `/passive-income`
+  - `/add-transaction`, `/transactions`, `/spending` (SpendingInsights), `/passive-income`, `/invoices` (`invoices/Invoices.jsx`, Finance sub-nav "Invoices")
   - `/funds`, `/funds/{add,analytics,transactions,imports}` → `mutual-funds/MFSection.jsx` picks the page from the path; `/funds/imports/:id` → `ImportReview.jsx`
   - `/stocks`, `/stocks/{shares,transactions,dividends,analytics,research,tools}` → `psx-stocks/PSXSection.jsx`
   - `*` → `/home` signed in, `/` signed out; any app path signed out (`/funds`, …) → `/login`
@@ -91,6 +91,11 @@ Postgres (pg_cron)
 - **income-expense:** `Dashboard` (saved = active income − spending; passive beside it), `AddTransaction`
   (category grid, quick amounts), `Transactions`, `TransactionEditor` (receipt/edit/delete), `SpendingInsights`
   (spend or income), `PassiveIncome`, `SavingsAccountsDialog`, `CategoryBadge`, `TypeSwitch`, `passiveIcons`.
+- **invoices** (official NUST invoices, 2026-12-10): `Invoices` (search, type filter, download, delete, "Missing invoices" =
+  fee / hostel / mess expenses with no invoice → Attach), `UploadInvoiceDialog` (pick PDF → staged → `invoices` read → "Already
+  recorded / link / record new with paid date" → save), `parts.jsx` (`KindBadge`, `BottomSheet`, `DownloadChoice`), `format.js`.
+  `TransactionEditor`: Download opens the Receipt / Official invoice bottom sheet when an invoice is linked; a fee / hostel / mess
+  expense without one shows "Attach official invoice".
 - **mutual-funds:** `MFSection`, `Dashboard`, `AddFund` (statement upload or `mf_record_manual_entry`), `Analytics`
   (by AMC/fund), `MFTransactions` + `EntryEditor`, `Imports` / `ImportDialog` (upload steps) / `ImportReview`
   (staged rows: edit, approve, status), `MFDetails`, `HoldingsPanel`, `AmcLogo`, `mfLabels`.
@@ -116,6 +121,11 @@ Postgres (pg_cron)
 ## 6. Library (`src/lib`)
 
 Pure engines (no React — test with `node --test`):
+- `invoices/nust.js` — deterministic NUST invoice reader (fee / hostel rent / mess bill; old and new portal layouts), formal titles
+  ("NUST Fee – Spring 2025 (1 of 4)", "Hostel Rent – Fall 2025", "Mess Bill – October 2023"), notes, file names, search. Shared by
+  web, phone (`@core`) and the `invoices` / `doc-intake` functions (vendor copies via `scripts/sync-doc-intake.mjs`).
+  `invoices/client.js` — staging upload, function calls, 60-s signed download links, category → kind (same list as SQL),
+  `missingInvoices`; `invoices/useInvoices.js` — query `['invoices', uid]` + refresh.
 - `mf/profit.js` — MF realized/unrealized, FIFO, CGT (see `docs/mutual-funds/PROFIT_CALCULATION.md`). `mf/engine.js` is an **older** XIRR engine.
 - `psx/portfolio.js` — PSX average cost incl. buy fees; realized by **settlement date**; unrealized; CGT estimate.
 - `psx/nccpl.js` — NCCPL/Rule 13N CGT (FIFO by settlement, 0.5%+0.5% deemed costs, monthly running CGT, 3-year loss carry-forward), `nccplPeriod`, `taxYearOf`.
@@ -161,6 +171,10 @@ read market data), `market/refreshPrices.js` (streaming), `mf/statementUpload.js
   `mf_approval_requests`, `mf_audit_log`; `mutual_fund_transactions` = legacy, read-only, never read by the client.
 - PSX: `stock_transactions` (price numeric(14,4), `settlement_date`, `broker`, `fee`), `stock_dividends`, `favorite_stocks`, `psx_price_history`,
   `psx_dividend_announcements` (cash dividends of held companies, public read), `upcoming_dividends` (per user: pending/approved/rejected/matched).
+- Documents: `transaction_documents` (official invoices: kind nust_fee / hostel_rent / mess_bill, invoice_no + `invoice_key`
+  without leading zeros, term or bill_month, issued/due, amount, instalment, formal title, storage_path, bytes, sha256; one per
+  transaction, unique per (user, kind, number) and (user, sha); deleting the transaction unlinks, keeps the invoice; owner SELECT
+  only, written by service-role `invoice_match` / `invoice_attach` / `invoice_delete`; cap 1,000 docs / 100 MB per user).
 - AI: `ai_usage` (user, PKT day, action chat/insights/news/scan, calls; own-row SELECT only; written only by `ai_usage_take`).
 - Market/snapshots: `market_index_history` (+ view `market_index_daily`), `market_refresh_runs`, `portfolio_snapshots`, `holding_snapshots`.
 - Users/admin: `profiles` (username, full_name, filer_status `filer`/`non_filer`/…, avatar_path), `user_profiles`, `admin_audit_log`, `feature_flags`, `deletion_log`.
@@ -184,10 +198,12 @@ Service-only: `ai_usage_take` (xyro's daily allowance; null = limit reached), `s
 | `refresh-prices` | off | live prices for held stocks/funds via worker `/v1/quotes` (PSX pages + `/screener` fallback, MUFAP tab1/3, AMC pages UBL/Meezan/NBP/Atlas); MCB via Gemini URL-context (`amcReader.js`, two agreeing reads); the published MUFAP file; then **AI fallback** (`aiFallback.js`): whatever is still missing or behind the day it should be for is read by Gemini (URL context + Google Search) from PSX's company page, the manager's own site or MUFAP — two agreeing reads, official domain read/cited, recent, newer, within the daily limit / 5–15% band; 10-min cooldown per caller (2 min for a live read); a 429 on Google Search retries URL context only, a 503 the full model. User body `{scope:'all'|'psx'|'funds', live}` (phone refresh window): scope limits what is fetched; `live` asks AI for every held price, PSX may replace the same session's row, funds only a newer date. Model copies `date_text`, parsed day-first by `printedDate` (04-12-2026 = 4 Dec). Money-market expected NAV day = next weekday after 20:00 PKT (forward-dated). MCB is read from two copies (`?fx=<minute>` fresh fetch + Google's stored copy), newest agreeing date wins. Daily allowance: each AI pass for a signed-in user takes one `ai_usage` 'prices' unit (`ai_usage_take`, `AI_PRICE_LIMIT` default 20 per PKT day; used up → `skipped:'daily_limit'`); Google 429s are recorded in `details.ai.google` ({limited, search}). Funds = units on hand now: `market_refresh_targets` takes funds whose position (user, account, fund, unit class) is above 0.01 units, from the ledger at every run (bought later = included, redeemed = dropped, nothing to register); PSX = symbols with shares held. MCB: the phone sends `page` (its own web view's copy of mcbfunds.com/daily-funds-mobile, table Fund Name | Date | NAV) → `phonePage.js` `matchPhonePage` (host, NAV column by header, day-first date, recency, 5%/15% band) → source `amc`, event `amc_phone`; Gemini's MCB read is skipped for funds the phone read. Operator probes (POST, `x-cron-secret`, save nothing): `{probe:'ai', stocks, funds}`; `{probe:'page', urls, names}` (which copy of a page has which NAV); streams NDJSON (`ai_start` with `live`, source `ai`) | `npx supabase@2 functions deploy refresh-prices --no-verify-jwt --project-ref qrekpudclwesajfhrokv --use-api` |
 | `dividends-scan` | off (cron secret or user JWT) | upcoming dividends for held stocks: PSX financial-announcements table (parse.js) + face values; fallback the companies' PSX letters via Gemini (letterReader.js); → `dividends_upcoming_sync` | MCP `deploy_edge_function` (index.ts, handler.js, parse.js, letterReader.js, deno.json) |
 | `username-login` | off | username → sign-in, lockout after failed attempts | `--no-verify-jwt` |
+| `invoices` | on (user checked again in code) | official invoices: `read` (staged PDF → hash check → NUST reader → `invoice_match`), `save` (re-reads the PDF on the server, every stored field from the document; uploads `invoices/{uid}/{random}.pdf`; `invoice_attach` links or creates the expense; removes the file again on failure), `delete`. Logic in `handler.js` (Node-tested); `vendor/` GENERATED by `sync-doc-intake.mjs` | MCP `deploy_edge_function` (index.ts, handler.js, deno.json, vendor/invoices/nust.js, vendor/mf/pdfRows.js; verify_jwt true) |
+| `doc-intake` | on | phone smart upload: classifies trades / dividends / fund statements / **NUST invoices** (kept staged and handed to `invoices`) | `npx supabase@2 functions deploy doc-intake --project-ref qrekpudclwesajfhrokv --use-api` (needs `supabase login`) |
 | `xyro` | on (user checked again in code) | all AI: `chat` (SSE passthrough; cleaned request + server policy), `insights` (JSON schema; `checkInsights` drops items quoting numbers not in the facts), `news` (Google Search grounding, sources), `scan` (vision → transaction draft), `models`; `ai_usage_take` before each Gemini call (LIMITS chat 150 / insights 60 / news 20 / scan 40 a day). Logic in `handler.js` (Node-tested) | MCP `deploy_edge_function` (index.ts, handler.js, deno.json, `import_map_path: deno.json`, verify_jwt true) |
 
 Env names: `MF_ALLOWED_ORIGINS`, `FX_ALLOWED_ORIGINS`, `MARKET_QUOTES_URL`, `MARKET_FUNDS_URL`, `GEMINI_API_KEY` (secret; refresh-prices / dividends-scan page readers and every xyro action), `GEMINI_MODEL` (default `gemini-3.5-flash-lite`), optional `XYRO_MODEL` (xyro's preferred model) + standard `SUPABASE_*`.
-Storage buckets: `mf-statements`, `avatars` (private, signed URLs).
+Storage buckets: `mf-statements` (also the staging area for smart upload and invoices), `avatars`, `invoices` (private, PDF only, 2 MB; clients may only READ their own folder — writes are the `invoices` function's) — all private, signed URLs.
 
 **pg_cron (UTC → PKT):**
 
@@ -309,7 +325,8 @@ function retries a 503 once and reports busy/quota over "model not found".
 
 ## 12. Tests and verification
 
-- Single file: `node --test scripts/psx/nccpl.test.mjs`. Group: `npm test` (unit-test + `scripts/mf/*` + `scripts/psx/*`).
+- Single file: `node --test scripts/psx/nccpl.test.mjs`. Group: `npm test` (unit-test + `scripts/mf/*` + `scripts/psx/*` + `scripts/invoices/*`).
+- Invoices: `scripts/invoices/` (reader on made-up layouts, client, function handler, `documents-db` on PGlite); `tests/private/nust-invoices.test.mjs` reads the owner's real invoices (52 files, local only).
 - `scripts/psx/` also holds snapshot, finance, spending, passive, home, xyro, query-cache tests (not only PSX).
 - `*-db.test.mjs` run the real migrations on PGlite via `scripts/db/harness.mjs` (stubs auth, storage, pg_net, pg_cron).
 - `snapshot-function.test.mjs` runs `sync-snapshot-engine --check` (fails if the function's engine copy drifts).
@@ -353,6 +370,7 @@ TanStack Query, Zustand, supabase-js. **Runs in Expo Go** (no MMKV/Skia/Sentry y
 | Path | What |
 |---|---|
 | `metro.config.js` | `@core/*` → `../src/lib/*` (**the web's own engine files, unchanged**); their bare imports (`decimal.js`) resolve from `mobile/node_modules` |
+| `features/invoices/invoices.ts`, `app/(app)/invoices.tsx`, `app/(app)/invoice-review.tsx`, `lib/saveInvoice.ts` | official invoices on the phone: Me › Documents › Official invoices (search, type chips, Download PDF / Open transaction / Delete, Missing invoices); smart Upload hands a NUST invoice (`doc-intake` kind `invoice`) to `invoice-review` (already recorded → link, else record new with paid date); receipts with an invoice ask Receipt / Official invoice (`ReceiptScreen invoice`). PDFs save through the Android folder picker (opens at the last folder; no storage permission), on /m as a browser download |
 | `src/data/engines.ts` | the one typing seam over the JS engines (analyzeFunds/Stocks, nccpl, summarize, dividends, staleFeeds…) |
 | `src/data/queries.ts` | every read; keys mirror the web (`ie-all-transactions`, `mf-ledger`, `stock-transactions`, `psx-closes`, `['psx','stocks']`…); market JSON slimmed before caching |
 | `src/data/portfolio.ts`, `selectors.ts` | engine-backed views (same inputs as the web hooks) + pure screen figures (day change, Today, Money month, needs-you, since-last-looked; `withLiveMonth`: Invest bars' current month = the card's live value/invested) |
@@ -388,6 +406,8 @@ category glyphs map MUI names → MaterialIcons (`src/ui/categoryIcons.ts`, test
 ## Change log
 
 Newest first. One line per change: date, commit (or "data"), what and why. Data fixes name the user only by role.
+
+- 2026-12-10 — Official invoices (owner: store NUST semester-fee, hostel and mess invoices, download them from the receipt, smart upload recognises and links them, search). Migration `20261210120000_transaction_documents` APPLIED (live version 20261210062247): private `invoices` bucket (PDF, 2 MB, read-own only), `transaction_documents`, service-role `invoice_match` / `invoice_attach` / `invoice_delete` (+ `invoice_category_names`); advisors show nothing new. Edge Function `invoices` DEPLOYED (v1, verify_jwt on; anonymous call 401). `doc-intake` recognises NUST invoices in the repo — NOT yet redeployed (needs `supabase login`; until then the phone upload treats an invoice as unknown). Web: `/invoices`, `UploadInvoiceDialog` (several PDFs at once → `BulkInvoiceUpload`: reads all, links only invoices whose number is in an expense's note, lists the rest with the reason, saves only on Save), Receipt / Official invoice bottom sheet in `TransactionEditor`, "Attach official invoice". Phone: Me › Official invoices, upload → `invoice-review`, receipt sheet, PDF save via the folder picker (JS only → OTA). Web receipt (client report: a saved fund receipt wrapped "Units out", dates and amounts over two lines and cut the last row; "looks informal"): single-line labels/values never wrap (the capture freezes each box at its on-screen width), ticket notches and tick chip replaced by a plain rule and an uppercase status caption, smaller amount, "TRANSACTION RECEIPT". Phone fund-entry receipt now uses the same formal slip (`Receipt formal`: no logo mark, uppercase status, plain rule; owner) instead of the classic card. Tests: `scripts/invoices/{nust,client,invoices-fn,documents-db}.test.mjs`, doc-intake invoice case; `npm test` includes `scripts/invoices/*`.
 
 - 2026-12-10 data — owner's account: university fee, hostel and mess records reconciled with the official invoices and the student portal's paid dates, after the owner approved the exact rows. Instalment semesters split into one row per instalment (paid date and invoice number each); every semester-fee, hostel-rent and mess-bill note now carries its invoice / challan number in one formal format; dates that preceded the invoice's issue moved to its due date; a hostel bill paid on an extended due date noted as paid without fine. Also added from the same documents and booking emails: board/attestation fees (Education), train fares with who travelled (Transport; only the owner's own fare counted), one online order (Shopping). 54 rows updated, 20 added, none deleted. No code change.
 - 2026-12-09 data — owner's account: monthly wallet cashback totals for Jul 2025–Jun 2026 entered from the wallet's own statement under Cashback & rewards, after the owner approved the exact rows (one row per month at month end; two months already entered by the owner were left as they were). No code change.
