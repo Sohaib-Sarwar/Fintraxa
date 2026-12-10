@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import * as Application from 'expo-application';
 import { BlurTargetView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { refreshSummary, type RefreshSummary } from '@/data/engines';
@@ -30,7 +30,7 @@ import { GlassSheet } from '@/ui/GlassSheet';
 import { GlassSlider } from '@/ui/GlassSlider';
 import { GlassToggle } from '@/ui/GlassToggle';
 import {
-  Activity, AppWindow, Camera, Check, ChevronRight, KeyRound, EyeOff, Fingerprint, Globe, Landmark, LayoutGrid, LineChart, Lock, LogOut, PiggyBank, Plus, RefreshCw, Timer, Vibrate, Wallet, type LucideIcon,
+  Activity, AppWindow, Camera, Check, ChevronRight, KeyRound, EyeOff, FileText, Fingerprint, Globe, Landmark, LayoutGrid, LineChart, Lock, LogOut, PiggyBank, Plus, RefreshCw, Timer, Vibrate, Wallet, type LucideIcon,
 } from '@/ui/icons';
 import { Avatar } from '@/ui/Logos';
 import { Button, Gap } from '@/ui/primitives';
@@ -285,6 +285,10 @@ export default function Me() {
 
           <Section title="Savings">
             <Row first icon={PiggyBank} title="Savings accounts" onPress={() => { haptic.tick(); router.push('/savings-accounts'); }} />
+          </Section>
+
+          <Section title="Documents">
+            <Row first icon={FileText} title="Official invoices" onPress={() => { haptic.tick(); router.push('/invoices' as Href); }} />
           </Section>
 
           <Section title="Security">

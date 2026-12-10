@@ -6,7 +6,7 @@ import {
 } from '@mui/material';
 import {
   Home, LayoutDashboard, CandlestickChart, PieChart, Plus,
-  ReceiptText, TrendingUp, Compass, Wallet, FlaskConical, Wrench, FileUp, HandCoins, Radar, Sparkles,
+  ReceiptText, TrendingUp, Compass, Wallet, FlaskConical, Wrench, FileUp, HandCoins, Radar, Sparkles, FileText,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useQueryClient } from '@tanstack/react-query';
@@ -55,6 +55,7 @@ const sections = [
       { label: 'Transactions', path: '/transactions', icon: pageIcon(ReceiptText) },
       { label: 'Insights', path: '/spending', icon: pageIcon(Radar) },
       { label: 'Passive income', path: '/passive-income', icon: passiveIcon },
+      { label: 'Invoices', path: '/invoices', icon: pageIcon(FileText) },
     ],
   },
   {

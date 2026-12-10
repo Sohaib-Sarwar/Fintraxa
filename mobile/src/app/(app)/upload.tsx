@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, { Easing, FadeIn, FadeInDown, ZoomIn } from 'react-native-reanimated';
@@ -215,6 +215,13 @@ export default function Upload() {
     try { r = await atLeast(() => recognise(storagePath, pwd), 700); } catch (e) { return fail(e instanceof UploadError ? e.message : 'Reading the document failed. Please try again.', 'kind'); }
     if (r.kind === 'password') { step('kind', 'warn', 'Locked'); setPwError(r.wrong ? r.message : null); setPhase('password'); return; }
     if (r.kind === 'unknown') { step('kind', 'error', r.source?.name ?? 'Unknown'); return fail(r.message); }
+    // An official NUST invoice: matched against the user's records and stored on its own screen.
+    if (r.kind === 'invoice') {
+      step('kind', 'done', 'Invoice');
+      haptic.success();
+      router.replace({ pathname: '/invoice-review', params: { path: r.storage_path } } as unknown as Href);
+      return;
+    }
 
     step('kind', 'done', DOC_LABEL[r.kind]);
     setIdent({ kind: r.kind, source: r.source, items: [], pages: r.pages });
@@ -379,7 +386,7 @@ export default function Upload() {
           <View style={styles.dashed} pointerEvents="none" />
           <View style={[styles.dropIcon, { backgroundColor: p.accentOnDark }]}><FileUp size={28} color={p.accentOnDarkInk} strokeWidth={2} /></View>
           <Text style={styles.dropTitle}>Choose a PDF</Text>
-          <Text style={styles.small}>Trades · Dividends · Fund statements</Text>
+          <Text style={styles.small}>Trades · Dividends · Fund statements · Invoices</Text>
         </BlackGlass>
         <View style={styles.sectionHead}>
           <Text variant="label" tone="ink2">Last imports</Text>

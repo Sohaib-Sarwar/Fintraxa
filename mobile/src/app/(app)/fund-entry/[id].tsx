@@ -64,7 +64,7 @@ export default function FundEntryReceipt() {
 
   return (
     <ReceiptScreen
-      classic
+      formal
       file={receiptFileName(x.fundName ?? 'fund', type, String(e.trade_date))}
       receipt={{
         icon: <AmcLogo code={x.amcCode} name={x.amcName} size={52} />,

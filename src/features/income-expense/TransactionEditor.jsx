@@ -15,6 +15,11 @@ import BankLogo from '../../components/BankLogo';
 import { useSavingsAccounts } from '../../lib/finance/useSavingsAccounts';
 import Receipt, { ReceiptToolbar, EditHeader } from '../../components/Receipt';
 import { downloadReceipt, receiptDate } from '../../lib/receipt';
+import { useTransactionInvoice } from '../../lib/invoices/useInvoices';
+import { invoiceKindOfCategory, invoiceLink, InvoiceUploadError } from '../../lib/invoices/client';
+import { DownloadChoice } from '../invoices/parts';
+import { saveFromUrl } from '../invoices/format';
+import UploadInvoiceDialog from '../invoices/UploadInvoiceDialog';
 
 const DECIMAL = /^\d+(\.\d+)?$/;
 const today = () => new Date().toISOString().slice(0, 10);
@@ -40,6 +45,11 @@ export default function TransactionEditor({ txn, onClose }) {
   const [err, setErr] = useState(null);
   // Opening a record shows its receipt; Edit swaps it for the form alone.
   const [mode, setMode] = useState('view');
+  // Official invoice linked to this transaction (NUST fee / hostel rent / mess bill): Download asks which to save.
+  const { data: invoice } = useTransactionInvoice(txn.id);
+  const [choosing, setChoosing] = useState(false);
+  const [fetchingInvoice, setFetchingInvoice] = useState(false);
+  const [attaching, setAttaching] = useState(false);
   const income = txn.type === 'credit';
   const cats = categories.filter((c) => categoryMatches(c, txn.type));
   const cat = categories.find((c) => c.id === f.category) ?? (txn.categories ? { name: txn.categories.name, icon: txn.categories.icon, default_tax_rate: txn.categories.default_tax_rate } : null);
@@ -82,7 +92,8 @@ export default function TransactionEditor({ txn, onClose }) {
     return save.mutate();
   };
 
-  const download = async () => {
+  const downloadImage = async () => {
+    setChoosing(false);
     if (!slip.current) return;
     try {
       await downloadReceipt(slip.current, `transaction-${f.date}-${String(txn.id).slice(0, 8)}.png`, t.surface, t.muted);
@@ -90,6 +101,19 @@ export default function TransactionEditor({ txn, onClose }) {
       showSnackbar('Could not create the receipt', 'error');
     }
   };
+  const download = () => (invoice ? setChoosing(true) : downloadImage());
+  const downloadInvoice = async () => {
+    setFetchingInvoice(true);
+    try {
+      saveFromUrl(await invoiceLink(supabase, invoice));
+      setChoosing(false);
+    } catch (e) {
+      showSnackbar(e instanceof InvoiceUploadError ? e.message : 'The invoice could not be downloaded', 'error');
+    } finally {
+      setFetchingInvoice(false);
+    }
+  };
+  const canAttach = !income && !invoice && !!invoiceKindOfCategory(cat?.name);
 
   const input = (k, label, props = {}) => (
     <Box component="label" sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, minWidth: 0 }}>
@@ -122,6 +146,13 @@ export default function TransactionEditor({ txn, onClose }) {
             ...(split ? [['Gross profit', formatCurrency(Number(split.gross), 2)], [`Tax ${Math.round(rate * 100)}%`, `−${formatCurrency(Number(split.tax), 2)}`]] : []),
             ['Note', f.notes.trim()],
           ]} />
+        {canAttach && (
+          <ButtonBase onClick={() => setAttaching(true)} sx={{ display: 'block', mx: 'auto', mt: 1.25, px: 1.5, py: 0.75, borderRadius: 999, fontSize: '0.74rem', fontWeight: 650, fontFamily: 'inherit', color: t.ink2 }}>
+            Attach official invoice
+          </ButtonBase>
+        )}
+        <DownloadChoice open={choosing} onClose={() => setChoosing(false)} doc={invoice} onReceipt={downloadImage} onInvoice={downloadInvoice} busy={fetchingInvoice} />
+        <UploadInvoiceDialog open={attaching} txn={txn} onClose={() => setAttaching(false)} />
           </>
         ) : (
           <>

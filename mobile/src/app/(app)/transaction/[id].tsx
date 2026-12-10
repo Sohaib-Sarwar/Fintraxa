@@ -1,6 +1,8 @@
 import Decimal from 'decimal.js';
 import { useLocalSearchParams } from 'expo-router';
 import { useTransactions } from '@/data/queries';
+import { fileSize, useTransactionInvoice } from '@/features/invoices/invoices';
+import { saveInvoicePdf } from '@/lib/saveInvoice';
 import { money } from '@/lib/format';
 import { useHidden } from '@/ui/Figures';
 import { BankLogo, CategoryIcon } from '@/ui/Logos';
@@ -12,13 +14,15 @@ const KIND: Record<string, string> = { active: 'Income', passive: 'Passive incom
  * One income / expense as a formal receipt (black glass), filling the screen with no scrolling (owner, 2026-11-15).
  * Only what a bank slip shows (owner, 2026-11-26): amount, category, date, account, note. Savings profit shows its
  * bank's logo, the account, the gross profit, the tax the bank withheld (and its rate) and the net credited.
- * Edit / Delete live on the list's long-press sheet. Download (top right) saves the slip as an image.
+ * Edit / Delete live on the list's long-press sheet. Download (top right) saves the slip as an image; when an official
+ * invoice is linked (NUST fee / hostel rent / mess bill — owner, 2026-12-10) it asks: Receipt or Official invoice.
  */
 export default function TransactionDetail() {
   const hidden = useHidden();
   const { id } = useLocalSearchParams<{ id: string }>();
   const txns = useTransactions();
   const t = txns.data?.find((x) => x.id === id);
+  const doc = useTransactionInvoice(id);
 
   if (!t) return <ReceiptScreen receipt={null} file="" loading={txns.isLoading} missing={{ title: 'Transaction not found', body: 'It may have been deleted.' }} />;
 
@@ -47,6 +51,7 @@ export default function TransactionDetail() {
   return (
     <ReceiptScreen
       file={receiptFileName(savings ? acct!.name : category, t.date)}
+      invoice={doc ? { title: doc.title, sub: `${doc.title} · PDF · ${fileSize(doc.bytes)}`, save: () => saveInvoicePdf(doc) } : null}
       receipt={{
         icon: savings ? <BankLogo symbol={acct!.bank_symbol} size={48} /> : <CategoryIcon icon={t.categories?.icon} size={48} tone="glass" />,
         title: savings ? acct!.name : category,

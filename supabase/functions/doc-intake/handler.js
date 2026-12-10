@@ -6,11 +6,13 @@
  *   PSX trade confirmation (AKD / KTrade) → detectBroker + parseConfirmation   (src/lib/psx/confirmations.js)
  *   Mutual-fund statement (AMC)           → detectAmc + parseStatement preview  (_shared/mf/parsers)
  *   CDC dividend report                   → parseDividendReport                  (src/lib/psx/dividends.js)
+ *   NUST invoice (fee / hostel / mess)    → parseNustInvoice                     (src/lib/invoices/nust.js)
  *
  * Nothing is written to the database here. Trades/dividends are saved by the app after the user confirms
  * (same upserts and duplicate rules as the web); a fund statement is handed to the existing `mf-import`
- * pipeline on confirm. PDFs that are not fund statements are deleted from storage once read — the app
- * keeps no copy of documents it does not import. Logs carry stages and counts only, never figures.
+ * pipeline on confirm; a NUST invoice is kept (staged) and handed to the `invoices` function, which matches it to the
+ * user's transactions and stores it on confirm. Other PDFs are deleted from storage once read — the app keeps no
+ * copy of documents it does not import. Logs carry stages and counts only, never figures.
  *
  * Plain JS (no Deno APIs) so scripts/psx/doc-intake.test.mjs runs it under Node with synthetic fixtures.
  */
@@ -18,6 +20,7 @@ import { BROKERS, ConfirmationError, detectBroker, parseConfirmation } from './v
 import { parseDividendReport } from './vendor/psx/dividends.js';
 import { buildPageLines } from './vendor/mf/pdfRows.js';
 import { detectAmc, parseStatement, SUPPORTED_AMCS } from './vendor/mf/parsers/index.js';
+import { InvoiceError, invoiceTitle, parseNustInvoice } from './vendor/invoices/nust.js';
 
 export const BUCKET = 'mf-statements';
 export const MAX_BYTES = 10 * 1024 * 1024;
@@ -97,6 +100,17 @@ export function classify({ pages, text }) {
     }
   }
 
+  // NUST invoices: distinctive labels + NUST contact lines; checked before the permissive dividend reader.
+  try {
+    const inv = parseNustInvoice(lines);
+    if (inv) {
+      return { kind: 'invoice', source: { code: 'nust', name: 'NUST' }, invoice: { kind: inv.kind, invoice_no: inv.invoice_no, term: inv.term, bill_month: inv.bill_month, due_on: inv.due_on, amount: inv.amount }, title: invoiceTitle(inv) };
+    }
+  } catch (e) {
+    if (e instanceof InvoiceError) return { kind: 'unknown', reason: e.code, source: { code: 'nust', name: 'NUST' }, message: e.message };
+    throw e;
+  }
+
   const div = parseDividendReport({ text, lines });
   if (div.rows.length) {
     return {
@@ -107,7 +121,7 @@ export function classify({ pages, text }) {
 
   return {
     kind: 'unknown', reason: 'unrecognised',
-    message: `We couldn't tell what this document is. Supported: AKD and KTrade trade confirmations, CDC dividend reports, and statements from ${SUPPORTED_AMCS.join(', ')}.`,
+    message: `We couldn't tell what this document is. Supported: AKD and KTrade trade confirmations, CDC dividend reports, statements from ${SUPPORTED_AMCS.join(', ')}, and NUST fee, hostel and mess invoices.`,
   };
 }
 
@@ -148,7 +162,8 @@ export async function handle({ body, userId, download, remove, openPdf, log = ()
   } finally {
     pdf.destroy?.();
   }
-  if (result.kind !== 'fund') await remove(path).catch(() => {});
+  const keep = result.kind === 'fund' || result.kind === 'invoice';   // handed to mf-import / invoices next
+  if (!keep) await remove(path).catch(() => {});
   log({ fn: 'doc-intake', kind: result.kind, source: result.source?.code ?? null, pages: result.pages, ms: Date.now() - t0 });
-  return { ...result, storage_path: result.kind === 'fund' ? path : null };
+  return { ...result, storage_path: keep ? path : null };
 }

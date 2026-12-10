@@ -5,6 +5,7 @@
  *   trades    → stock_transactions upsert on (user_id, broker, source_ref), duplicates skipped  (same as web)
  *   dividends → stock_dividends upsert on (user_id, symbol, payment_date, warrant_no)            (same as web)
  *   fund      → the existing `mf-import` pipeline with the same storage path                      (same as web)
+ *   invoice   → NUST fee / hostel / mess invoice: the `invoices` function matches and stores it (invoice-review)
  * Passwords are sent once to read the file and never stored.
  */
 import * as Crypto from 'expo-crypto';
@@ -36,6 +37,7 @@ export type IntakeResult =
   | { kind: 'trades'; source: { code: string; name: string }; trades: number; confirmations: Confirmation[]; checks: Confirmation['checks']; pages: number }
   | { kind: 'dividends'; source: { code: string; name: string }; rows: DividendLine[]; warnings: string[]; statements?: { rows: number; matches: boolean | null }[]; pages: number }
   | { kind: 'fund'; source: { code: string; name: string }; preview: { funds: string[]; count: number; events: FundEvent[] }; storage_path: string; pages: number }
+  | { kind: 'invoice'; source: { code: string; name: string }; invoice: { kind: string; invoice_no: string; due_on: string; amount: string }; title: string; storage_path: string }
   | { kind: 'password'; wrong: boolean; message: string }
   | { kind: 'unknown'; reason: string; message: string; source?: { code: string; name: string }; pages?: number };
 
@@ -87,7 +89,7 @@ export async function readFile(f: Picked): Promise<{ bytes: Uint8Array; sha: str
   for (let i = 0; i < Math.min(1024, bytes.length - 3); i++) {
     if (bytes[i] === 0x25 && bytes[i + 1] === 0x50 && bytes[i + 2] === 0x44 && bytes[i + 3] === 0x46) { pdf = true; break; }
   }
-  if (!pdf) throw new UploadError('This is not a PDF. Upload the PDF your broker, AMC or CDC sent you.');
+  if (!pdf) throw new UploadError('This is not a PDF. Upload the PDF your broker, AMC, CDC or university sent you.');
   const sha = await hashHex(bytes);
   return { bytes, sha };
 }

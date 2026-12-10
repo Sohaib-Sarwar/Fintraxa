@@ -1,19 +1,24 @@
 import { Box, IconButton, Tooltip, Typography } from '@mui/material';
-import { CheckCircleOutlineRounded, CloseRounded, DeleteOutlineRounded, EditOutlined, FileDownloadOutlined } from '@mui/icons-material';
+import { CloseRounded, DeleteOutlineRounded, EditOutlined, FileDownloadOutlined } from '@mui/icons-material';
 import { useFx, FONT_NUM } from './fx';
 
 /**
  * One receipt for every record (income / expense, savings profit, PSX trade, dividend, fund transaction), laid out
  * like a bank's transaction slip (owner, 2026-11-28: "see how bank receipts work, add the Fintraxa logo, remove
  * the extra spaces"; same layout as the phone's):
- *   brand bar — the Fintraxa mark and name, "RECEIPT"
- *   what it was — its logo (stock, bank, fund manager or category), name, the amount, a status chip with a tick
- *   a perforation with side notches
+ *   brand bar — the Fintraxa mark and name, "TRANSACTION RECEIPT"
+ *   what it was — its logo (stock, bank, fund manager or category), name, the status as a small caption, the amount
+ *   a plain rule (owner, 2026-12-10: the ticket notches and tick chip looked informal)
  *   the details (owner, 2026-12-05: no reference / "computer-generated" footer); a "Note" row gets its own full-width
  *   block at the end, like the remarks box of a formal receipt.
  *
  * It sits on `cut` (the colour behind it: the dialog's surface) and is drawn in the current theme; Download saves
  * exactly this, on that same colour (lib/receipt.js).
+ *
+ * Single-line labels and values never wrap (owner, 2026-12-10: a saved fund receipt broke "Units out", "10 Dec 2026"
+ * and amounts over two lines and cut the last row off). The capture freezes each box at its on-screen width, which is
+ * exactly the text's width, so the slightest difference in how the image draws the text wrapped it. Only long values
+ * (a sentence) may wrap; they never sit in a box that tight.
  *
  * label     the status ("Expense", "Buy", "Redemption")
  * tone      'pos' | 'neg' | 'neutral'  colours the amount ('neg' = an expense, dark red; owner 2026-12-05)
@@ -32,16 +37,15 @@ export default function Receipt({ boxRef, label, tone = 'neutral', amount, date,
   const filled = rows.filter(([, v]) => v !== null && v !== undefined && v !== '');
   const shown = filled.filter(([k]) => !isNote(k));
   const notes = filled.filter(([k]) => isNote(k));
-  const hole = (side) => ({ position: 'absolute', top: '50%', [side]: -9, width: 18, height: 18, borderRadius: '50%', bgcolor: cut, transform: 'translateY(-50%)' });
   return (
     // The padding is the margin of the saved image, in the colour behind the receipt.
     <Box ref={boxRef} sx={{ bgcolor: cut, p: '2px' }}>
-      <Box sx={{ position: 'relative', overflow: 'hidden', borderRadius: '20px', bgcolor: t.surface2, border: `1px solid ${t.border}`, color: t.ink }}>
+      <Box sx={{ position: 'relative', overflow: 'hidden', borderRadius: '14px', bgcolor: t.surface2, border: `1px solid ${t.border}`, color: t.ink }}>
         {/* Brand bar */}
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 2, py: 1.25, borderBottom: `1px solid ${t.border}` }}>
           <Box component="img" src="/brand/mark-256.png" alt="" width={24} height={24} sx={{ display: 'block', objectFit: 'contain' }} />
-          <Typography sx={{ flex: 1, fontSize: '0.95rem', fontWeight: 750, letterSpacing: '-0.01em' }}>Fintraxa</Typography>
-          <Typography sx={{ fontSize: '0.64rem', fontWeight: 700, letterSpacing: '0.12em', color: t.muted }}>RECEIPT</Typography>
+          <Typography sx={{ flex: 1, fontSize: '0.95rem', fontWeight: 750, letterSpacing: '-0.01em', whiteSpace: 'nowrap' }}>Fintraxa</Typography>
+          <Typography sx={{ fontSize: '0.62rem', fontWeight: 700, letterSpacing: '0.12em', color: t.muted, whiteSpace: 'nowrap' }}>TRANSACTION RECEIPT</Typography>
         </Box>
 
         {/* What it was */}
@@ -53,21 +57,14 @@ export default function Receipt({ boxRef, label, tone = 'neutral', amount, date,
               {subject.sub && <Typography sx={{ fontSize: '0.74rem', color: t.muted, lineHeight: 1.35 }}>{subject.sub}</Typography>}
             </>
           )}
-          <Typography data-numeric sx={{ fontFamily: FONT_NUM, fontSize: '2rem', fontWeight: 750, letterSpacing: '-0.04em', lineHeight: 1.2, color, mt: subject ? 0.75 : 0 }}>{amount}</Typography>
           {label && (
-            <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.6, mt: 0.75, px: 1.25, py: 0.4, borderRadius: '10px', bgcolor: t.surface, maxWidth: '100%' }}>
-              <CheckCircleOutlineRounded sx={{ fontSize: 15, color: tone === 'pos' ? t.pos : t.muted }} />
-              <Typography noWrap sx={{ fontSize: '0.72rem', fontWeight: 650, color: t.ink2 }}>{label}</Typography>
-            </Box>
+            <Typography sx={{ fontSize: '0.62rem', fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: t.muted, mt: subject ? 1.25 : 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</Typography>
           )}
+          <Typography data-numeric sx={{ fontFamily: FONT_NUM, fontSize: '1.6rem', fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1.25, color, mt: 0.25, whiteSpace: 'nowrap' }}>{amount}</Typography>
         </Box>
 
-        {/* Perforation */}
-        <Box sx={{ position: 'relative', height: 18 }}>
-          <Box sx={hole('left')} />
-          <Box sx={hole('right')} />
-          <Box sx={{ position: 'absolute', top: '50%', left: 18, right: 18, borderTop: `2px dashed ${t.border}` }} />
-        </Box>
+        {/* A plain rule between the summary and the details */}
+        <Box sx={{ mx: 2, borderTop: `1px solid ${t.border}` }} />
 
         {/* Details */}
         <Box sx={{ px: 2, pt: 0.5, pb: 1.25 }}>
@@ -128,11 +125,14 @@ export function EditHeader({ title, sub, logo, onClose }) {
   );
 }
 
+/** A long value (a sentence) may wrap; anything short stays on one line (see the note at the top). */
+const LONG = 34;
 function Row({ k, v, t, first }) {
+  const long = typeof v === 'string' && v.length > LONG;
   return (
-    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2, py: 0.85, fontSize: '0.8rem', borderTop: first ? 0 : `1px solid ${t.border}` }}>
-      <Box component="span" sx={{ color: t.muted, flexShrink: 0 }}>{k}</Box>
-      <Box component="span" sx={{ fontFamily: FONT_NUM, fontWeight: 650, textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere' }}>{v}</Box>
+    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: long ? 'flex-start' : 'center', gap: 2, py: 0.85, fontSize: '0.8rem', borderTop: first ? 0 : `1px solid ${t.border}` }}>
+      <Box component="span" sx={{ color: t.muted, flexShrink: 0, whiteSpace: 'nowrap' }}>{k}</Box>
+      <Box component="span" sx={{ fontFamily: FONT_NUM, fontWeight: 650, textAlign: 'right', minWidth: 0, ...(long ? { overflowWrap: 'anywhere' } : { whiteSpace: 'nowrap' }) }}>{v}</Box>
     </Box>
   );
 }
