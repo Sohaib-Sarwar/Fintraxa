@@ -116,6 +116,20 @@ test('three unequal instalments (remainder rounded into the first) are still rec
   assert.deepEqual(instalmentOf(items, '12345', '5000'), { count: null, first: null }, 'no plan fits: count unknown, never invented');
 });
 
+test('summer invoice: one tuition fee per course, course names wrapped over two lines, is a semester fee', () => {
+  const summer = [
+    L('Invoice #', '0700003'), L('Invoice Date', '16-Jul-2031'), L('Term', 'Summer 2031'), L('Description', 'Amount (Rs.)'),
+    L('CS-251-Sum-31-MCS/BSE/2030F-A-Design &', '24000.0'), L('Analysis Of Algorithm Tuition Fee'),
+    L('MATH-361-Sum-31-MCS/BSE/2030F-A-', '24000.0'), L('Probability & Statistics Tuition Fee'),
+    L('Total Current'), L('1-Bill Invoice # 100999000700003', '48,000'), L('Payable Amount upto 24-Jul-2031'), L('Rs. 48,000/-'),
+    L('For Queries', 'fee@nust.edu.pk'),
+  ];
+  const inv = parseNustInvoice(summer);
+  assert.deepEqual([inv.kind, inv.term, inv.amount, inv.instalment, inv.items.length], ['nust_fee', 'Summer 2031', '48000', null, 2]);
+  assert.equal(inv.items[0].label, 'CS-251-Sum-31-MCS/BSE/2030F-A-Design & Analysis Of Algorithm Tuition Fee');
+  assert.equal(invoiceTitle(inv), 'NUST Fee – Summer 2031');
+});
+
 test('hostel rent invoice with the hostel name left blank ("Hostel FeeFee") is still hostel rent, without a name', () => {
   const blank = NEW_HOSTEL.map((l) => (l.cells[0].text === 'Liaquat Hostel Fee' ? L('Hostel FeeFee', '60000.0') : l));
   const inv = parseNustInvoice(blank);
