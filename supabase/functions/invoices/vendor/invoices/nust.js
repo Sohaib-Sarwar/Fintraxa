@@ -101,6 +101,7 @@ export function looksLikeNust(lines) {
 function feeItems(rows) {
   const out = [];
   let on = false;
+  let wrapped = null;   // index of the item on the row just above, if any
   for (const cells of rows) {
     if (/^Description$/i.test(cells[0] ?? '')) { on = true; continue; }
     if (!on) continue;
@@ -112,13 +113,21 @@ function feeItems(rows) {
     }
     if (cells.length >= 2 && !AMOUNT.test(label) && AMOUNT.test(cells[1])) {
       const amount = money(cells[1]);
-      if (amount != null && !out.some((x) => x.label === label)) out.push({ label, amount });
+      if (amount != null && !out.some((x) => x.label === label)) { out.push({ label, amount }); wrapped = out.length - 1; continue; }
     }
+    // Summer invoices bill each course on its own line, and a long course name wraps: "CS-251-…-Design &" (amount)
+    // then "Analysis Of Algorithm Tuition Fee". The second line completes the item just above it.
+    if (wrapped !== null && label && !AMOUNT.test(label) && !AMOUNT.test(cells[1] ?? '') && /\bFee$/i.test(label)) {
+      out[wrapped].label = `${out[wrapped].label} ${label}`;
+    }
+    wrapped = null;
   }
   return out;
 }
 
 const sum = (xs) => xs.reduce((s, x) => s + Number(x.amount), 0);
+/** "Tuition Fee", or a course's tuition on a summer invoice ("MATH-361-…-Probability & Statistics Tuition Fee"). */
+const isTuition = (i) => /^Tuition Fee$/i.test(i.label) || /^[A-Z]{2,6}-\d{3}\b.*\sTuition Fee$/i.test(i.label);
 const near = (a, b, tol) => Math.abs(a - b) <= tol;
 
 /**
@@ -131,7 +140,7 @@ export function instalmentOf(items, amount, remaining) {
   const amt = Number(amount);
   const rem = remaining == null ? 0 : Number(remaining);
   if (!(rem > 2) && near(amt, total, 2)) return null;           // paid in full (or the full fee is due)
-  const tuition = Number(items.find((i) => /^Tuition Fee$/i.test(i.label))?.amount ?? 0);
+  const tuition = sum(items.filter(isTuition));
   const misc = total - tuition;
   if (!(tuition > 0)) return { count: null, first: null };
   let best = null;
@@ -202,7 +211,7 @@ export function parseNustInvoice(lines) {
 
   // Usually "<Name> Hostel Fee"; some invoices print the name blank and come out as "Hostel FeeFee".
   const hostelItem = items.find((i) => /Hostel Fee(?:Fee)?$/i.test(i.label));
-  const kind = hostelItem ? 'hostel_rent' : items.some((i) => /^Tuition Fee$/i.test(i.label)) ? 'nust_fee' : null;
+  const kind = hostelItem ? 'hostel_rent' : items.some(isTuition) ? 'nust_fee' : null;
   if (!kind) throw new InvoiceError('nust_kind', 'This NUST invoice is not a semester fee or hostel rent invoice.');
   const what = kind === 'nust_fee' ? 'NUST fee invoice' : 'NUST hostel invoice';
   const missing = [!invoice_no && 'invoice number', !issued_on && 'invoice date', !due_on && 'due date', !term && 'term', !amount && 'amount'].filter(Boolean);

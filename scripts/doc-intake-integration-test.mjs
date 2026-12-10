@@ -63,6 +63,16 @@ const DOCS = [
   { name: 'NUST semester fee invoice', expect: 'invoice', rows: ONE_BILL('0700001', 'Tuition Fee', 200000, '200,000') },
   { name: 'NUST hostel invoice with the hostel name blank ("Hostel FeeFee")', expect: 'invoice', rows: ONE_BILL('0700002', 'Hostel FeeFee', 60000, '60,000') },
   {
+    name: 'NUST summer invoice (a tuition fee per course, course names on two lines)', expect: 'invoice',
+    rows: [
+      kv('Invoice #', '0700003'), kv('Invoice Date', '16-Jul-2031'), kv('Term', 'Summer 2031'), kv('Description', 'Amount (Rs.)'),
+      kv('CS-251-Sum-31-MCS/BSE/2030F-A-Design &', '24000.0'), kv('Analysis Of Algorithm Tuition Fee'),
+      kv('MATH-361-Sum-31-MCS/BSE/2030F-A-', '24000.0'), kv('Probability & Statistics Tuition Fee'),
+      kv('Total Current'), kv('1-Bill Invoice # 100999000700003', '48,000'), kv('Payable Amount upto 24-Jul-2031'), kv('Rs. 48,000/-'),
+      kv('For Queries', 'fee@nust.edu.pk'), kv('NUST Campus Management Solution'),
+    ],
+  },
+  {
     name: 'AKD trade confirmation', expect: 'trades',
     rows: [
       [['AKD SECURITIES LIMITED', 312]], [['Date', 9], ['March', 48], ['02, 2026', 80], ['TRADE CONFIRMATION', 327]],
