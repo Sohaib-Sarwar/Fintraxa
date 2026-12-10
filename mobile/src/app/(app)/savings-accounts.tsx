@@ -39,7 +39,7 @@ function check(f: Form, existing: SavingsAccount[]): string | null {
 
 /**
  * Savings accounts (owner, 2026-11-15: "settings in Me to add a bank for savings profit"): the banks your savings
- * profit is paid into, with their logos (UBL Ameen, MCB Islamic, Raqami and the PSX banks). The same table as the
+ * profit is paid into, with their logos (UBL Ameen, MCB Islamic, Raqami, Easypaisa and the PSX banks). The same table as the
  * web's Savings accounts dialog; an account already used by profit entries is archived rather than deleted.
  */
 export default function SavingsAccounts() {

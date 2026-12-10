@@ -20,6 +20,8 @@ const LOGOS = [
   { symbol: 'UBL', file: 'UBL Ameen Bank Logo.jpg', fit: 'cover', bg: '#0E7276' },
   { symbol: 'MCBIB', file: 'MCB Islamic Bank.jpg', fit: 'contain', bg: '#FFFFFF', pad: 18 },
   { symbol: 'RAQAMI', file: 'Raqami Bank Logo.webp', fit: 'contain', bg: '#FFFFFF', pad: 44 },
+  // Easypaisa's "e" mark (vector, owner 2026-12-10): margins trimmed, then kept well inside the circle crop.
+  { symbol: 'EASYPAISA', file: 'Easypaisa Logo.svg', fit: 'contain', bg: '#FFFFFF', pad: 58, trim: true, density: 300 },
 ];
 
 const outs = [join(root, 'public/bank-logos'), join(root, 'mobile/assets/bank-logos')];
@@ -27,7 +29,9 @@ outs.forEach((d) => mkdirSync(d, { recursive: true }));
 
 for (const l of LOGOS) {
   const inner = 256 - 2 * (l.pad ?? 0);
-  const img = await sharp(join(src, l.file)).resize(inner, inner, { fit: l.fit, background: l.bg }).flatten({ background: l.bg }).toBuffer();
+  let source = sharp(join(src, l.file), l.density ? { density: l.density } : {}).flatten({ background: l.bg });
+  if (l.trim) source = sharp(await source.trim().toBuffer());
+  const img = await source.resize(inner, inner, { fit: l.fit, background: l.bg }).flatten({ background: l.bg }).toBuffer();
   const square = await sharp({ create: { width: 256, height: 256, channels: 3, background: l.bg } })
     .composite([{ input: img, gravity: 'center' }]).webp({ quality: 88 }).toBuffer();
   for (const d of outs) await sharp(square).toFile(join(d, `${l.symbol}.webp`));

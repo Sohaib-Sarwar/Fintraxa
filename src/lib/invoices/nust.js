@@ -199,7 +199,8 @@ export function parseNustInvoice(lines) {
     ?? valueOf(rows, /^Total Current/i, AMOUNT),
   );
 
-  const hostelItem = items.find((i) => /Hostel Fee$/i.test(i.label));
+  // Usually "<Name> Hostel Fee"; some invoices print the name blank and come out as "Hostel FeeFee".
+  const hostelItem = items.find((i) => /Hostel Fee(?:Fee)?$/i.test(i.label));
   const kind = hostelItem ? 'hostel_rent' : items.some((i) => /^Tuition Fee$/i.test(i.label)) ? 'nust_fee' : null;
   if (!kind) throw new InvoiceError('nust_kind', 'This NUST invoice is not a semester fee or hostel rent invoice.');
   const what = kind === 'nust_fee' ? 'NUST fee invoice' : 'NUST hostel invoice';
@@ -210,7 +211,7 @@ export function parseNustInvoice(lines) {
 
   return {
     issuer: 'nust', kind, invoice_no, one_bill, term, bill_month: null, issued_on, due_on, amount, remaining, items,
-    hostel: hostelItem ? hostelItem.label.replace(/\s+Fee$/i, '') : null,
+    hostel: hostelItem && !/^Hostel Fee(?:Fee)?$/i.test(hostelItem.label) ? hostelItem.label.replace(/\s+Fee$/i, '') : null,
     instalment: kind === 'nust_fee' ? instalmentOf(items, amount, remaining) : null,
   };
 }
