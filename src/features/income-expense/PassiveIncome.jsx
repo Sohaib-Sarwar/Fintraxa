@@ -85,8 +85,9 @@ export default function PassiveIncome() {
   const scoped = useMemo(() => (pick === 'all' ? events : events.filter((e) => e.source === pick)), [events, pick]);
   const a = useMemo(() => analyzePassive(scoped, { start: range.start, end: range.end, today: todayIso() }), [scoped, range.start, range.end]);
   const everything = useMemo(() => analyzePassive(events, { start: range.start, end: range.end, today: todayIso() }), [events, range.start, range.end]);
-  // Who paid in each month / fiscal year, with logos, for the chart's hover card ("other" has no payer logos).
-  const payers = useMemo(() => (pick === 'other' ? null : passivePayers(pick, events, funds, { by: view === 'month' ? 'month' : 'fiscal_year' })), [pick, events, funds, view]);
+  // Who paid in each month / fiscal year, with logos, for one source's hover card. The All view shows only the
+  // per-source totals (owner, 2026-12-10); "other" has no payer logos.
+  const payers = useMemo(() => (pick === 'all' || pick === 'other' ? null : passivePayers(pick, events, funds, { by: view === 'month' ? 'month' : 'fiscal_year' })), [pick, events, funds, view]);
   const years = useMemo(() => passiveByFiscalYear(analyzePassive(scoped, { start: ALL_TIME_START, end: todayIso(), today: todayIso() }).months), [scoped]);
 
   const sourcePicker = used.length > 0 && (
@@ -198,7 +199,7 @@ export default function PassiveIncome() {
             <Box sx={{ position: isMobile ? 'relative' : 'absolute', inset: 0, height: isMobile ? 240 : '100%' }}>
               <FlowChart points={view === 'month' ? a.months : years} series={SERIES} seriesRows={pick === 'all'} height="100%" emptyText={`No ${pick === 'all' ? 'passive income' : VIEW_LABEL[pick].toLowerCase()} in ${label}`}
                 headline={(p) => ({ value: p.net, caption: `${pick === 'all' ? 'Passive income' : VIEW_LABEL[pick]} after tax` })}
-                rows={(p) => [...payerRows(payers?.[p.month]), { label: pick === 'mutual_funds' ? 'CGT' : 'Tax withheld', value: MONEY(p.tax), color: 'rgba(255,255,255,0.75)' }]} />
+                rows={(p) => [...payerRows(payers?.[p.month]), { label: pick === 'mutual_funds' ? 'CGT' : 'Tax withheld', value: MONEY(p.tax), tone: 'muted' }]} />
             </Box>
           </Box>
         </Panel>

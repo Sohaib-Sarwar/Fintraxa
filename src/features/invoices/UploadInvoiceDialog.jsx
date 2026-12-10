@@ -11,7 +11,6 @@ import { INVOICE_KINDS } from '../../lib/invoices/nust';
 import { checkInvoiceFile, discardStaged, readInvoice, saveInvoice, sha256Hex, stageInvoice, InvoiceUploadError } from '../../lib/invoices/client';
 import { useInvoicesRefresh } from '../../lib/invoices/useInvoices';
 import { KindBadge } from './parts';
-import BulkInvoiceUpload from './BulkInvoiceUpload';
 import { fmtDate, numberLabel } from './format';
 
 const todayIso = () => {
@@ -48,18 +47,11 @@ function UploadFlow({ onClose, txn }) {
   const [choice, setChoice] = useState('new');
   const [paidOn, setPaidOn] = useState(todayIso());
   const [drag, setDrag] = useState(false);
-  const [bulk, setBulk] = useState(null);              // several files picked → BulkInvoiceUpload
 
   const close = () => {
-    if (bulk || phase === 'reading' || phase === 'saving') return;   // the bulk list closes through its own buttons
+    if (phase === 'reading' || phase === 'saving') return;
     if (staged) discardStaged(supabase, staged);   // nothing kept that was not saved
     onClose?.();
-  };
-
-  const handleFiles = (list) => {
-    const files = [...(list ?? [])];
-    if (files.length > 1 && !txn) { setError(null); setBulk(files.slice(0, 100)); return; }
-    handleFile(files[0]);
   };
 
   const handleFile = async (file) => {
@@ -143,7 +135,7 @@ function UploadFlow({ onClose, txn }) {
   );
 
   return (
-    <Dialog open onClose={close} fullWidth maxWidth={bulk ? "sm" : "xs"}
+    <Dialog open onClose={close} fullWidth maxWidth="xs"
       slotProps={{ paper: { sx: { borderRadius: '24px', bgcolor: t.surface, backgroundImage: 'none', m: isMobile ? 1.25 : 4, width: isMobile ? 'calc(100% - 20px)' : undefined } } }}>
       <DialogContent sx={{ p: isMobile ? 2 : 2.5 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.75 }}>
@@ -154,29 +146,27 @@ function UploadFlow({ onClose, txn }) {
           <IconButton size="small" aria-label="Close" onClick={close} disabled={phase === 'reading' || phase === 'saving'}><CloseRounded fontSize="small" /></IconButton>
         </Box>
 
-        <input ref={input} type="file" accept="application/pdf,.pdf" hidden multiple={!txn}
-          onChange={(e) => { const fs = e.target.files; handleFiles(fs); e.target.value = ''; }} />
+        <input ref={input} type="file" accept="application/pdf,.pdf" hidden
+          onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; handleFile(f); }} />
 
-        {bulk && <BulkInvoiceUpload files={bulk} onDone={() => onClose?.()} />}
-
-        {!bulk && (phase === 'pick' || phase === 'reading') && (
+        {(phase === 'pick' || phase === 'reading') && (
           <>
             {error && banner('warn', error)}
             <ButtonBase onClick={() => input.current?.click()} disabled={phase === 'reading'}
               onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
-              onDrop={(e) => { e.preventDefault(); setDrag(false); handleFiles(e.dataTransfer.files); }}
+              onDrop={(e) => { e.preventDefault(); setDrag(false); handleFile(e.dataTransfer.files?.[0]); }}
               sx={{ width: '100%', flexDirection: 'column', gap: 1, py: 4, borderRadius: '18px', fontFamily: 'inherit',
                 border: `1.5px dashed ${drag ? t.ink : t.border}`, bgcolor: drag ? t.surface2 : 'transparent' }}>
               {phase === 'reading'
                 ? <><CircularProgress size={26} sx={{ color: t.muted }} /><Typography sx={{ fontSize: '0.8rem', fontWeight: 650 }}>Reading the invoice…</Typography></>
                 : <><UploadFileRounded sx={{ fontSize: 30, color: t.muted }} />
-                  <Typography sx={{ fontSize: '0.84rem', fontWeight: 700 }}>{txn ? 'Choose a PDF' : 'Choose PDFs'}</Typography>
-                  <Typography sx={{ fontSize: '0.7rem', color: t.muted }}>{txn ? 'Up to 2 MB' : isMobile ? 'One or several · up to 2 MB each' : 'One or several, or drop them here · up to 2 MB each'}</Typography></>}
+                  <Typography sx={{ fontSize: '0.84rem', fontWeight: 700 }}>Choose the PDF</Typography>
+                  <Typography sx={{ fontSize: '0.7rem', color: t.muted }}>{isMobile ? 'From the NUST portal' : 'From the NUST portal, or drop it here'}</Typography></>}
             </ButtonBase>
           </>
         )}
 
-        {!bulk && (phase === 'review' || phase === 'saving') && inv && (
+        {(phase === 'review' || phase === 'saving') && inv && (
           <>
             {/* What the invoice is */}
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, p: 1.25, borderRadius: '16px', border: `1px solid ${t.border}`, mb: 1.5 }}>

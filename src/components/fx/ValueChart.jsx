@@ -49,8 +49,8 @@ export default function ValueChart({ rows, range, title = 'Value vs invested', l
         emptyText={emptyText ?? 'Nothing held in this period'}
         headline={(p) => ({ value: p.value, caption: p.live ? 'Value now' : `Value at the ${period === 'day' ? 'close' : `end of the ${period === 'year' ? 'fiscal year' : period}`}` })}
         rows={(p) => [
-          { label: 'Unrealized gain', value: signed(p.unrealized), color: p.unrealized < 0 ? '#f87171' : '#86efac' },
-          { label: period === 'day' ? 'Realized that day' : 'Realized in the period', value: signed(p.realized), color: 'rgba(255,255,255,0.85)' },
+          { label: 'Unrealized gain', value: signed(p.unrealized), tone: p.unrealized < 0 ? 'neg' : 'pos' },
+          { label: period === 'day' ? 'Realized that day' : 'Realized in the period', value: signed(p.realized), tone: 'muted' },
         ]} />
           </Box>
         </Box>
@@ -58,8 +58,8 @@ export default function ValueChart({ rows, range, title = 'Value vs invested', l
         emptyText={emptyText ?? 'Nothing held in this period'}
         headline={(p) => ({ value: p.value, caption: p.live ? 'Value now' : `Value at the ${period === 'day' ? 'close' : `end of the ${period === 'year' ? 'fiscal year' : period}`}` })}
         rows={(p) => [
-          { label: 'Unrealized gain', value: signed(p.unrealized), color: p.unrealized < 0 ? '#f87171' : '#86efac' },
-          { label: period === 'day' ? 'Realized that day' : 'Realized in the period', value: signed(p.realized), color: 'rgba(255,255,255,0.85)' },
+          { label: 'Unrealized gain', value: signed(p.unrealized), tone: p.unrealized < 0 ? 'neg' : 'pos' },
+          { label: period === 'day' ? 'Realized that day' : 'Realized in the period', value: signed(p.realized), tone: 'muted' },
         ]} />}
       {note && <Typography sx={{ fontSize: '0.66rem', color: t.muted, mt: 1 }}>{note}</Typography>}
     </Panel>

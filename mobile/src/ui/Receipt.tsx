@@ -15,6 +15,7 @@
  * (with a thin margin in the screen colour) — lib/saveImage.
  */
 import { router } from 'expo-router';
+import { BlurTargetView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { ActivityIndicator, Image, Pressable, StyleSheet, View } from 'react-native';
@@ -28,7 +29,7 @@ import { ClassicReceipt } from './ClassicReceipt';
 import { CaptureSafe } from './Logos';
 import { CircleButton } from './primitives';
 import { Screen } from './Screen';
-import { Sheet } from './Sheet';
+import { GlassSheet } from './GlassSheet';
 import { Text } from './Text';
 import { useTheme } from './theme';
 import { dark, font, space } from './tokens';
@@ -132,6 +133,7 @@ export function ReceiptScreen({ receipt, file, loading, missing, classic = false
   const p = useTheme();
   const insets = useSafeAreaInsets();
   const shot = useRef<ComponentRef<typeof View>>(null);
+  const blur = useRef<ComponentRef<typeof View>>(null);   // what the download sheet's glass blurs
   const [busy, setBusy] = useState(false);
   const [choosing, setChoosing] = useState(false);
 
@@ -168,13 +170,20 @@ export function ReceiptScreen({ receipt, file, loading, missing, classic = false
   };
 
   const right = receipt ? <CircleButton icon={Download} label={invoice ? 'Download' : 'Download receipt'} onPress={download} active={busy} /> : undefined;
-  const sheet = invoice ? (
-    <Sheet open={choosing} onClose={() => setChoosing(false)} title="Download" scroll={false}>
-      <Text variant="caption" tone="muted" style={{ marginBottom: space.md }}>Choose what to save</Text>
-      <SheetChoice icon={<ReceiptText size={20} color={p.ink} />} title="Receipt" sub={`This record as an image · ${SAVED_TO}`} onPress={download} disabled={busy} />
-      <SheetChoice icon={<FileText size={20} color={p.ink} />} title="Official invoice" sub={invoice.sub} onPress={saveInvoice} disabled={busy} busy={busy} />
-    </Sheet>
+  // Download choice (owner, 2026-12-10: minimal, Apple dark glass from the bottom): two rows, no extra text.
+  const sheet = invoice && choosing ? (
+    <GlassSheet blurTarget={blur} smoky onClose={() => setChoosing(false)} maxHeight={0.4}>
+      <SheetChoice icon={<ReceiptText size={20} color={GLASS_INK} />} title="Receipt" onPress={download} disabled={busy} />
+      <SheetChoice icon={<FileText size={20} color={GLASS_INK} />} title="Official invoice" onPress={saveInvoice} disabled={busy} busy={busy} />
+    </GlassSheet>
   ) : null;
+  // The page sits in a blur target so the sheet's glass frosts it (GlassSheet is drawn over the page, not a Modal).
+  const page = (content: ReactNode) => (
+    <View style={styles.root}>
+      <BlurTargetView ref={blur} style={styles.root}>{content}</BlurTargetView>
+      {sheet}
+    </View>
+  );
   if (!receipt) {
     return (
       <Screen back title="Receipt">
@@ -185,7 +194,7 @@ export function ReceiptScreen({ receipt, file, loading, missing, classic = false
     );
   }
   if (classic) {
-    return (
+    return page(
       <Screen back title="Receipt" right={right} scroll={false}>
         <View style={{ flex: 1, paddingBottom: insets.bottom + space.md }}>
           {/* What Download saves: the card as shown, on a thin margin of the screen colour. */}
@@ -193,40 +202,36 @@ export function ReceiptScreen({ receipt, file, loading, missing, classic = false
             <ClassicReceipt fill {...receipt} />
           </View>
         </View>
-        {sheet}
-      </Screen>
+      </Screen>,
     );
   }
-  return (
+  return page(
     <Screen back title="Receipt" right={right} bottomSpace={space.lg}>
       {/* What Download saves: the slip on a thin margin of the screen colour. */}
       <View ref={shot} collapsable={false} style={[styles.shot, { backgroundColor: p.bg }]}>
         <Receipt {...receipt} formal={formal || receipt.formal} />
       </View>
-      {sheet}
-    </Screen>
+    </Screen>,
   );
 }
 
-/** One row of the download sheet: icon tile, title, a line under it. */
-function SheetChoice({ icon, title, sub, onPress, disabled, busy }: { icon: ReactNode; title: string; sub: string; onPress: () => void; disabled?: boolean; busy?: boolean }) {
-  const p = useTheme();
+/** One row of the download sheet: a glass tile with an icon and a name. */
+function SheetChoice({ icon, title, onPress, disabled, busy }: { icon: ReactNode; title: string; onPress: () => void; disabled?: boolean; busy?: boolean }) {
   return (
-    <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={`${title}. ${sub}`} accessibilityState={{ disabled, busy }}
-      style={({ pressed }) => [styles.choice, { backgroundColor: p.surface2, opacity: disabled && !busy ? 0.5 : pressed ? 0.8 : 1 }]}>
-      <View style={[styles.choiceIcon, { backgroundColor: p.surface3 }]}>{icon}</View>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text variant="bodyStrong" numberOfLines={1}>{title}</Text>
-        <Text variant="caption" tone="muted" numberOfLines={1}>{sub}</Text>
-      </View>
-      {busy ? <ActivityIndicator color={p.muted} /> : null}
+    <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={`Download ${title.toLowerCase()}`} accessibilityState={{ disabled, busy }}
+      style={({ pressed }) => [styles.choice, { opacity: disabled && !busy ? 0.5 : pressed ? 0.7 : 1 }]}>
+      {icon}
+      <Text style={styles.choiceText} numberOfLines={1}>{title}</Text>
+      {busy ? <ActivityIndicator color={GLASS_INK2} /> : null}
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  choice: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md, borderRadius: 18, marginBottom: space.sm },
-  choiceIcon: { width: 42, height: 42, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  root: { flex: 1 },
+  choice: { flexDirection: 'row', alignItems: 'center', gap: 14, height: 54, paddingHorizontal: 18, borderRadius: 16, marginBottom: space.sm,
+    backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.10)' },
+  choiceText: { flex: 1, color: GLASS_INK, fontFamily: font.semibold, fontSize: 16, letterSpacing: -0.2 },
   shot: { marginHorizontal: -space.sm, padding: space.sm },
   shotFill: { flex: 1 },
   slip: { borderRadius: 24, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.12)', backgroundColor: '#0E0E10' },
