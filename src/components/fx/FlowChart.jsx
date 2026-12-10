@@ -24,13 +24,14 @@ function placeCard(cx, width, FW) {
  * points:   [{ month, label, tick?, title?, live?, [series.key]: number }]
  * series:   [{ key, label, color }]
  * headline: (point) => ({ value: number, caption: string, signed?: boolean })  the big figure
+ * seriesRows: false hides the per-series rows (one series whose sum is already the headline)
  * rows:     (point) => [{ label, value: string, color?, icon?, muted? }]         extra rows after the series (icon: an
  *           18px logo before the label, e.g. who paid; muted: a small grey note such as "+3 more")
  */
 const MONEY = (n) => formatCurrency(n, 2);
 
 /** fmt formats a magnitude (sign is added here); axisFormat the y-axis ticks. Defaults: rupees. */
-export default function FlowChart({ points, series, height = 260, headline, rows, emptyText = 'Nothing recorded in this period', fmt = MONEY, axisFormat = compactNumber, zeroBased = true }) {
+export default function FlowChart({ points, series, height = 260, headline, rows, seriesRows = true, emptyText = 'Nothing recorded in this period', fmt = MONEY, axisFormat = compactNumber, zeroBased = true }) {
   const t = useFx();
   const mode = useTheme().palette.mode;
   const c = earningsColors(mode);
@@ -77,7 +78,7 @@ export default function FlowChart({ points, series, height = 260, headline, rows
           ))}
           {/* Invisible line along the highest series: its hover point anchors the card above every line. */}
           <Line dataKey="__top" stroke="transparent" dot={false} isAnimationActive={false} legendType="none"
-            activeDot={(p) => <Card {...p} layer={layer} colors={c} series={series} headline={headline} rows={rows} fmt={fmt} chartWidth={width} key={`fc-${p.index}`} />} />
+            activeDot={(p) => <Card {...p} layer={layer} colors={c} series={seriesRows ? series : []} headline={headline} rows={rows} fmt={fmt} chartWidth={width} key={`fc-${p.index}`} />} />
         </ComposedChart>
       </ResponsiveContainer>
       <HoverLayerHost ref={layerRef} />
