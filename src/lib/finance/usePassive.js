@@ -77,5 +77,6 @@ export function usePassiveIncome(range) {
   const end = range?.end;
   const analysis = useMemo(() => (events ? analyzePassive(events, { start, end, today: todayIso() }) : null), [events, start, end]);
   const allTimeAnalysis = useMemo(() => (events ? analyzePassive(events, { start: ALL_TIME_START, end: todayIso(), today: todayIso() }) : null), [events]);
-  return { analysis, allTime: allTimeAnalysis, events: events ?? [], isLoading: mfLoading || divLoading || txLoading || !events };
+  // funds: every fund's all-time sales (analyzeFunds allPositions), for who paid in each month or year (lib/finance/payers.js).
+  return { analysis, allTime: allTimeAnalysis, events: events ?? [], funds: mf?.allPositions ?? null, isLoading: mfLoading || divLoading || txLoading || !events };
 }
