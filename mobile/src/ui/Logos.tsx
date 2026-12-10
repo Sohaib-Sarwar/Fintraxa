@@ -47,6 +47,7 @@ const BANK_LOGOS: Record<string, number> = {
   UBL: require('../../assets/bank-logos/UBL.webp'),
   MCBIB: require('../../assets/bank-logos/MCBIB.webp'),
   RAQAMI: require('../../assets/bank-logos/RAQAMI.webp'),
+  EASYPAISA: require('../../assets/bank-logos/EASYPAISA.webp'),
 };
 
 /** A savings account's bank (owner, 2026-11-15): its own logo when bundled, otherwise its PSX stock logo. */

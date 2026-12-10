@@ -116,6 +116,12 @@ test('three unequal instalments (remainder rounded into the first) are still rec
   assert.deepEqual(instalmentOf(items, '12345', '5000'), { count: null, first: null }, 'no plan fits: count unknown, never invented');
 });
 
+test('hostel rent invoice with the hostel name left blank ("Hostel FeeFee") is still hostel rent, without a name', () => {
+  const blank = NEW_HOSTEL.map((l) => (l.cells[0].text === 'Liaquat Hostel Fee' ? L('Hostel FeeFee', '60000.0') : l));
+  const inv = parseNustInvoice(blank);
+  assert.deepEqual([inv.kind, inv.hostel, inv.amount, inv.term], ['hostel_rent', null, '60000', 'Fall 2031']);
+});
+
 test('hostel rent invoice: kind, hostel name, title, note', () => {
   const r = parseNustInvoice(NEW_HOSTEL);
   assert.deepEqual([r.kind, r.invoice_no, r.term, r.amount, r.hostel, r.instalment], ['hostel_rent', '0600001', 'Fall 2031', '60000', 'Liaquat Hostel', null]);

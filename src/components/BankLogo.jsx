@@ -4,7 +4,7 @@ import { bankLogo } from '../lib/finance/banks';
 
 /**
  * A bank's logo for savings accounts (owner, 2026-11-15): its own image from public/bank-logos/ when there is one
- * (UBL Ameen, MCB Islamic, Raqami), otherwise the bank's PSX stock logo. Same sizes as StockLogo.
+ * (UBL Ameen, MCB Islamic, Raqami, Easypaisa), otherwise the bank's PSX stock logo. Same sizes as StockLogo.
  */
 export default function BankLogo({ symbol, size = 'md', sx = {} }) {
   const src = bankLogo(symbol);
