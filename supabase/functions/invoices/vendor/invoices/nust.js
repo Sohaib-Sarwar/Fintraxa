@@ -165,12 +165,16 @@ export function parseNustInvoice(lines) {
     const issued_on = isoDate(valueOf(rows, /^Issuance Date/, YMD));
     const mess = money(valueOf(rows, /^Mess Bill$/, AMOUNT));
     const security = money(valueOf(rows, /^Refundable Security$/, AMOUNT));
-    const amount = money(valueOf(rows, /^Grand Total$/, AMOUNT));
+    const printedTotal = money(valueOf(rows, /^Grand Total$/, AMOUNT));
     const hostel = valueOf(rows, /^Hostel$/, /^[A-Za-z][A-Za-z .'-]{2,40}$/);
-    const missing = [!invoice_no && 'challan number', !due_on && 'due date', !issued_on && 'issue date', !amount && 'total'].filter(Boolean);
+    const missing = [!invoice_no && 'challan number', !due_on && 'due date', !issued_on && 'issue date', !printedTotal && 'total'].filter(Boolean);
     if (missing.length) throw new InvoiceError('nust_layout', `This looks like a NUST mess bill, but its ${missing.join(', ')} could not be read.`);
-    if (!(Number(amount) > 0)) throw new InvoiceError('nust_amount', 'This mess bill has no amount to pay.');
     const items = [mess && { label: 'Mess Bill', amount: mess }, security && Number(security) > 0 && { label: 'Refundable Security', amount: security }].filter(Boolean);
+    // A challan downloaded again after it was paid is reprinted with "Grand Total 0.00" (and no fines): nothing is
+    // left to pay. The bill itself is still its items, so that is the amount it records.
+    const reprint = Number(printedTotal) === 0 && Number(sum(items)) > 0;
+    const amount = reprint ? money(String(sum(items))) : printedTotal;
+    if (!(Number(amount) > 0)) throw new InvoiceError('nust_amount', 'This mess bill has no amount to pay.');
     if (items.length && !near(sum(items), Number(amount), 1)) {
       throw new InvoiceError('nust_total', 'This mess bill’s items do not add up to its Grand Total, so it was not read.');
     }

@@ -144,6 +144,22 @@ test('save + link: every stored field comes from the server re-read; client-sent
   assert.equal(w.store.has(`mf-statements:${path}`), false, 'staged copy removed after saving');
 });
 
+test('save: the stored file is the whole PDF even though pdf.js detaches the buffer it reads (live failure 2026-12-10)', async () => {
+  const w = world({
+    txns: { '0b1c2d3e-0000-4000-8000-000000000009': { id: '0b1c2d3e-0000-4000-8000-000000000009', type: 'debit', notes: 'Semester 5 (Fall 2031) fee · Instalment 2 of 4 · Invoice 0700002' } },
+    rpc: { invoice_attach: () => ({ data: { document_id: 'd1', transaction_id: '0b1c2d3e-0000-4000-8000-000000000009', created: false }, error: null }) },
+  });
+  const open = w.deps.openPdf;
+  // Like pdf.js: parse, then take ownership of the buffer (transfer detaches the caller's copy).
+  w.deps.openPdf = async (bytes) => { const pdf = await open(bytes); structuredClone(bytes.buffer, { transfer: [bytes.buffer] }); return pdf; };
+  let uploaded = null;
+  w.deps.upload = async (b, p, bytes) => { uploaded = new Uint8Array(bytes); return {}; };   // copying a detached buffer throws
+  const path = w.stage(FEE);
+  const r = await w.run({ action: 'save', storage_path: path, transaction_id: '0b1c2d3e-0000-4000-8000-000000000009' });
+  assert.equal(r.saved, true);
+  assert.equal(shaOf(uploaded), path.split('/')[1].slice(0, 64), 'the stored bytes are the staged file, intact');
+});
+
 test('save + create: paid date required and sane; the note is formal and derived from the invoice', async () => {
   let attached;
   const w = world({ rpc: { invoice_attach: (a) => { attached = a; return { data: { document_id: 'd2', transaction_id: 't-new', created: true }, error: null }; } } });
