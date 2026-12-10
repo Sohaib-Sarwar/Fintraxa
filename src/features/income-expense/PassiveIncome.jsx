@@ -13,6 +13,7 @@ import StockLogo from '../../components/StockLogo';
 import BankLogo from '../../components/BankLogo';
 import AmcLogo from '../mutual-funds/AmcLogo';
 import { PassiveLogo, PassiveSourceIcon } from './passiveIcons';
+import { passivePayers } from '../../lib/finance/payers';
 
 const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const SIGNED = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${formatCurrency(Math.abs(n), 2)}`;
@@ -20,6 +21,18 @@ const MONEY = (n) => formatCurrency(n, 2);
 const HERO = { all: 'Passive income', mutual_funds: 'Mutual fund profit', dividends: 'Dividends', savings: 'Savings profit', other: 'Other passive income' };
 const TAX_LABEL = { mutual_funds: 'CGT paid', dividends: 'Tax withheld', savings: 'Tax withheld', other: 'Tax' };
 const VIEW_LABEL = { mutual_funds: 'Mutual funds', dividends: 'Dividends', savings: 'Savings accounts', other: 'Other passive' };
+
+const PAYERS_SHOWN = 5;
+const payerLogo = (x) => (x.kind === 'fund' ? <AmcLogo code={x.amcCode} name={x.amcName} size={18} />
+  : x.kind === 'bank' ? <BankLogo symbol={x.symbol} sx={{ width: 18, height: 18, fontSize: 7 }} />
+    : <StockLogo symbol={x.symbol ?? x.label} sx={{ width: 18, height: 18, fontSize: 7 }} />);
+/** Hover rows for who paid (owner, 2026-12-10: logos like the phone's hold card): the biggest five, then "+N more". */
+function payerRows(list) {
+  if (!list?.length) return [];
+  const rows = list.slice(0, PAYERS_SHOWN).map((x) => ({ key: x.key, label: x.label, value: SIGNED(x.net), icon: payerLogo(x) }));
+  if (list.length > PAYERS_SHOWN) rows.push({ label: `+${list.length - PAYERS_SHOWN} more`, muted: true, indent: true });
+  return rows;
+}
 
 /** When the session's page load happened: the fallback if the sign-in time is unknown. */
 const LOADED_AT = Date.now();
@@ -58,7 +71,7 @@ export default function PassiveIncome() {
   const navigate = useNavigate();
   const { range } = useDateRange();
   const label = rangeLabel(range);
-  const { events, isLoading } = usePassiveIncome(range);
+  const { events, funds, isLoading } = usePassiveIncome(range);
   const { analysis: mfRange } = useMfAnalysis(range); // per-fund realized for the funds view
   const [source, setSource] = useState('all');
   const user = useAuthStore((s) => s.user);
@@ -72,6 +85,8 @@ export default function PassiveIncome() {
   const scoped = useMemo(() => (pick === 'all' ? events : events.filter((e) => e.source === pick)), [events, pick]);
   const a = useMemo(() => analyzePassive(scoped, { start: range.start, end: range.end, today: todayIso() }), [scoped, range.start, range.end]);
   const everything = useMemo(() => analyzePassive(events, { start: range.start, end: range.end, today: todayIso() }), [events, range.start, range.end]);
+  // Who paid in each month / fiscal year, with logos, for the chart's hover card ("other" has no payer logos).
+  const payers = useMemo(() => (pick === 'other' ? null : passivePayers(pick, events, funds, { by: view === 'month' ? 'month' : 'fiscal_year' })), [pick, events, funds, view]);
   const years = useMemo(() => passiveByFiscalYear(analyzePassive(scoped, { start: ALL_TIME_START, end: todayIso(), today: todayIso() }).months), [scoped]);
 
   const sourcePicker = used.length > 0 && (
@@ -183,7 +198,7 @@ export default function PassiveIncome() {
             <Box sx={{ position: isMobile ? 'relative' : 'absolute', inset: 0, height: isMobile ? 240 : '100%' }}>
               <FlowChart points={view === 'month' ? a.months : years} series={SERIES} height="100%" emptyText={`No ${pick === 'all' ? 'passive income' : VIEW_LABEL[pick].toLowerCase()} in ${label}`}
                 headline={(p) => ({ value: p.net, caption: `${pick === 'all' ? 'Passive income' : VIEW_LABEL[pick]} after tax` })}
-                rows={(p) => [{ label: pick === 'mutual_funds' ? 'CGT' : 'Tax withheld', value: MONEY(p.tax), color: 'rgba(255,255,255,0.75)' }]} />
+                rows={(p) => [...payerRows(payers?.[p.month]), { label: pick === 'mutual_funds' ? 'CGT' : 'Tax withheld', value: MONEY(p.tax), color: 'rgba(255,255,255,0.75)' }]} />
             </Box>
           </Box>
         </Panel>

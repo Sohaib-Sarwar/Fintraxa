@@ -24,7 +24,8 @@ function placeCard(cx, width, FW) {
  * points:   [{ month, label, tick?, title?, live?, [series.key]: number }]
  * series:   [{ key, label, color }]
  * headline: (point) => ({ value: number, caption: string, signed?: boolean })  the big figure
- * rows:     (point) => [{ label, value: string, color? }]                       extra rows after the series
+ * rows:     (point) => [{ label, value: string, color?, icon?, muted? }]         extra rows after the series (icon: an
+ *           18px logo before the label, e.g. who paid; muted: a small grey note such as "+3 more")
  */
 const MONEY = (n) => formatCurrency(n, 2);
 
@@ -96,10 +97,13 @@ function Card({ layer, cx, cy, payload: p, colors, series, headline, rows, fmt, 
   const muted = 'rgba(196,205,230,0.85)';
   const head = headline ? headline(p) : null;
   const extra = rows ? rows(p) : [];
-  const line = (label, value, color, dot) => (
-    <Box key={label} sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 2.5, fontSize: '0.72rem', lineHeight: 1.6 }}>
-      <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, color: muted }}>
-        {dot && <Box component="span" sx={{ width: 8, height: 8, borderRadius: 999, bgcolor: dot, flexShrink: 0 }} />}{label}
+  const line = (label, value, color, dot, icon, key = label) => (
+    <Box key={key} sx={{ display: 'flex', alignItems: icon ? 'center' : 'baseline', justifyContent: 'space-between', gap: 2.5, fontSize: '0.72rem', lineHeight: 1.6, py: icon ? 0.2 : 0 }}>
+      <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, color: muted, minWidth: 0 }}>
+        {dot && <Box component="span" sx={{ width: 8, height: 8, borderRadius: 999, bgcolor: dot, flexShrink: 0 }} />}
+        {icon && <Box component="span" sx={{ width: 18, height: 18, display: 'inline-grid', placeItems: 'center', flexShrink: 0 }}>{icon}</Box>}
+        {/* Long names (funds, accounts) end in an ellipsis instead of widening the card. */}
+        <Box component="span" sx={{ maxWidth: 210, overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</Box>
       </Box>
       <Box component="span" sx={{ fontFamily: FONT_NUM, fontWeight: 600, color: color ?? '#fff', letterSpacing: '-0.01em' }}>{value}</Box>
     </Box>
@@ -125,7 +129,9 @@ function Card({ layer, cx, cy, payload: p, colors, series, headline, rows, fmt, 
             )}
             <Box sx={{ borderTop: head ? '1px solid rgba(255,255,255,0.1)' : 0, pt: head ? 0.6 : 0.25 }}>
               {series.map((s) => { const raw = p[s.key]; const v = Number(raw) || 0; return line(s.label, raw === null || raw === undefined ? '—' : `${v < 0 ? '−' : ''}${fmt(Math.abs(v))}`, '#fff', s.color); })}
-              {extra.map((x) => line(x.label, x.value, x.color))}
+              {extra.map((x, i) => (x.muted
+                ? <Typography key={`m-${i}`} sx={{ fontSize: '0.66rem', color: muted, pl: x.indent ? 3.25 : 0 }}>{x.label}</Typography>
+                : line(x.label, x.value, x.color, null, x.icon, x.key ?? x.label)))}
             </Box>
           </Box>
         </Box>
