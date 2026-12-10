@@ -4,6 +4,8 @@ import { useFx, FONT_NUM, earningsColors } from './tokens';
 import { useWidth, useHoverLayer } from './hooks';
 import { HoverLayerHost, HoverPortal } from './HoverLayer';
 import { glassTipSx, tipInk } from './glassTip';
+import { TipIcon } from './tipIcons';
+import { hasTipIcon } from './tipIconKinds';
 import { formatCurrency, compactNumber } from '../../lib/formatters';
 
 const PRICED = { live: 'Value at live prices', close: 'Value at closing prices', trade: 'Value at your last trade price', mixed: 'Value at the last known prices' };
@@ -97,9 +99,9 @@ function Card({ layer, cx, cy, payload: p, mode, colors, surface, keys, caption,
   const pl = primary - secondary;
   const k = tipInk(mode);
   const muted = k.muted;
-  const line = (label, value, color) => (
-    <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 2, fontSize: '0.72rem', lineHeight: 1.6 }}>
-      <Box component="span" sx={{ color: muted }}>{label}</Box>
+  const line = (label, value, color, kind) => (
+    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, fontSize: '0.72rem', lineHeight: 1.6, py: 0.2 }}>
+      <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, color: muted }}><TipIcon kind={kind} mode={mode} />{label}</Box>
       <Box component="span" sx={{ fontFamily: FONT_NUM, fontWeight: 600, color, letterSpacing: '-0.01em' }}>{value}</Box>
     </Box>
   );
@@ -115,8 +117,8 @@ function Card({ layer, cx, cy, payload: p, mode, colors, surface, keys, caption,
             <Typography sx={{ fontFamily: FONT_NUM, fontSize: '1.3rem', fontWeight: 650, letterSpacing: '-0.03em', lineHeight: 1.2, mt: 0.5 }}>{formatCurrency(primary, 2)}</Typography>
             <Typography sx={{ fontSize: '0.7rem', color: muted, mb: 0.75 }}>{caption ?? PRICED[p.priced] ?? (p.live ? 'Value at live price' : keys.primaryLabel)}</Typography>
             <Box sx={{ borderTop: `1px solid ${k.rule}`, pt: 0.6 }}>
-              {line(keys.secondaryLabel, formatCurrency(secondary, 2), k.net)}
-              {line(keys.diffLabel, `${pl >= 0 ? '+' : '−'}${formatCurrency(Math.abs(pl), 2)}`, pl >= 0 ? k.pos : k.neg)}
+              {line(keys.secondaryLabel, formatCurrency(secondary, 2), k.net, hasTipIcon(keys.secondary) ? keys.secondary : 'invested')}
+              {line(keys.diffLabel, `${pl >= 0 ? '+' : '−'}${formatCurrency(Math.abs(pl), 2)}`, pl >= 0 ? k.pos : k.neg, 'gain')}
             </Box>
           </Box>
         </Box>

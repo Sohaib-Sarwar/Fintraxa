@@ -4,6 +4,8 @@ import { useFx, FONT_NUM, earningsColors } from './tokens';
 import { useWidth, useHoverLayer } from './hooks';
 import { HoverLayerHost, HoverPortal } from './HoverLayer';
 import { glassTipSx, tipInk } from './glassTip';
+import { TipIcon } from './tipIcons';
+import { hasTipIcon } from './tipIconKinds';
 import { formatCurrency, compactNumber } from '../../lib/formatters';
 
 const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -23,10 +25,10 @@ function placeCard(cx, width, FW) {
  * headline figure with its caption, then each series in its colour.
  *
  * points:   [{ month, label, tick?, title?, live?, [series.key]: number }]
- * series:   [{ key, label, color }]
+ * series:   [{ key, label, color, icon? }]  each row shows the TipIcon of `icon ?? key` (fund, PSX, dividends…), else a colour dot
  * headline: (point) => ({ value: number, caption: string, signed?: boolean })  the big figure
  * seriesRows: false hides the per-series rows (one series whose sum is already the headline)
- * rows:     (point) => [{ label, value: string, tone?: 'pos'|'neg'|'muted', color?, icon?, muted? }]         extra rows after the series (icon: an
+ * rows:     (point) => [{ label, value: string, tone?: 'pos'|'neg'|'muted', color?, icon?, kind?, muted? }]  kind: a TipIcon kind (tipIcons.jsx)         extra rows after the series (icon: an
  *           18px logo before the label, e.g. who paid; muted: a small grey note such as "+3 more")
  */
 const MONEY = (n) => formatCurrency(n, 2);
@@ -127,10 +129,15 @@ function Card({ layer, cx, cy, payload: p, mode, series, headline, rows, fmt, ch
               </>
             )}
             <Box sx={{ borderTop: head ? `1px solid ${k.rule}` : 0, pt: head ? 0.6 : 0.25 }}>
-              {series.map((s) => { const raw = p[s.key]; const v = Number(raw) || 0; return line(s.label, raw === null || raw === undefined ? '—' : `${v < 0 ? '−' : ''}${fmt(Math.abs(v))}`, k.ink, s.color); })}
+              {series.map((s) => {
+                const raw = p[s.key]; const v = Number(raw) || 0; const kind = s.icon ?? s.key;
+                // A small formal icon of the asset (fund, PSX, dividends…); the colour dot only for kinds without one.
+                const icon = hasTipIcon(kind) ? <TipIcon kind={kind} mode={mode} /> : null;
+                return line(s.label, raw === null || raw === undefined ? '—' : `${v < 0 ? '−' : ''}${fmt(Math.abs(v))}`, k.ink, icon ? null : s.color, icon, s.key);
+              })}
               {extra.map((x, i) => (x.muted
                 ? <Typography key={`m-${i}`} sx={{ fontSize: '0.66rem', color: muted, pl: x.indent ? 3.25 : 0 }}>{x.label}</Typography>
-                : line(x.label, x.value, x.tone ? k[x.tone === 'muted' ? 'ink2' : x.tone] : x.color, null, x.icon, x.key ?? x.label)))}
+                : line(x.label, x.value, x.tone ? k[x.tone === 'muted' ? 'ink2' : x.tone] : x.color, null, x.icon ?? (x.kind ? <TipIcon kind={x.kind} mode={mode} /> : null), x.key ?? x.label)))}
             </Box>
           </Box>
         </Box>

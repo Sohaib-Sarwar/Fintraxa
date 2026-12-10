@@ -5,6 +5,7 @@ import { useFx, FONT_NUM, earningsColors } from './tokens';
 import { useWidth, useHoverLayer } from './hooks';
 import { HoverLayerHost, HoverPortal } from './HoverLayer';
 import { glassTipSx, tipInk } from './glassTip';
+import { TipIcon } from './tipIcons';
 import { formatCurrency, compactNumber } from '../../lib/formatters';
 
 const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -108,9 +109,9 @@ function HoverCard({ layer, cx, cy, payload, mode, colors, surface, taxLabel, ch
   const up = m.change === null ? null : m.change >= 0;
   const k = tipInk(mode);
   const muted = k.muted;
-  const line = (label, value, color) => (
-    <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 2, fontSize: '0.72rem', lineHeight: 1.6 }}>
-      <Box component="span" sx={{ color: muted }}>{label}</Box>
+  const line = (label, value, color, kind) => (
+    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, fontSize: '0.72rem', lineHeight: 1.6, py: 0.2 }}>
+      <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, color: muted }}><TipIcon kind={kind} mode={mode} />{label}</Box>
       <Box component="span" sx={{ fontFamily: FONT_NUM, fontWeight: 600, color, letterSpacing: '-0.01em' }}>{value}</Box>
     </Box>
   );
@@ -140,8 +141,8 @@ function HoverCard({ layer, cx, cy, payload, mode, colors, surface, taxLabel, ch
             </Typography>
             <Typography sx={{ fontSize: '0.7rem', color: muted, mb: 0.75 }}>Net profit</Typography>
             <Box sx={{ borderTop: `1px solid ${k.rule}`, pt: 0.6 }}>
-              {line('Gross', formatCurrency(m.gross, 2), k.gross)}
-              {line(m.cgt < 0 ? `${taxLabel} refunded` : taxLabel, formatCurrency(Math.abs(m.cgt), 2), k.ink)}
+              {line('Gross', formatCurrency(m.gross, 2), k.gross, 'gross')}
+              {line(m.cgt < 0 ? `${taxLabel} refunded` : taxLabel, formatCurrency(Math.abs(m.cgt), 2), k.ink, 'tax')}
             </Box>
           </Box>
         </Box>
