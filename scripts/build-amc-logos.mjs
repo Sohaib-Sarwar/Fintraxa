@@ -1,50 +1,35 @@
 /**
- * AMC logos → small rounded-square WebPs in public/amc-logos/<code>.webp.
+ * AMC logos → 256 px rounded-square WebPs, written to public/amc-logos/<code>.webp (web) and
+ * mobile/assets/amc/<code>.webp (phone, bundled).
  *
- *   node scripts/build-amc-logos.mjs "<dir with the source logos>"
+ *   node scripts/build-amc-logos.mjs ["<dir with the source logos>"]   (default: the Fintraxa folder above the repo)
  *
- * Each source is trimmed of its empty margin, centred on a white square with
- * even padding, given rounded corners (transparent outside), and exported at
- * 128 px — enough for 2–3× density at the 28–48 px the UI renders.
+ * Each source is cut to what reads at icon size, trimmed of its margin, centred on white with even padding and
+ * given rounded corners. A logo whose source file is missing is left as it is.
  */
 import { join, dirname } from 'node:path';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import sharp from 'sharp';
+import { prepare, render } from './lib/logoArt.mjs';
 
-const SRC = process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'amc-logos');
-const SIZE = 128;
-const PAD = 0.14;        // share of the square kept clear on each side
-const RADIUS = 0.22;     // corner radius as a share of the side
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const SRC = process.argv[2] ?? join(ROOT, '..');
+const OUT = [join(ROOT, 'public', 'amc-logos'), join(ROOT, 'mobile', 'assets', 'amc')];
 
+// Owner-supplied art (2026-12-11), trims approved by the owner.
 const LOGOS = [
-  { code: 'atlas', file: 'Atlas Asset management.webp' },
-  { code: 'mcb', file: 'MCB FUNDS.png', cropTop: 0.5 },   // the wordmark is unreadable at icon size; keep the mark
-  { code: 'meezan', file: 'Meezan Investemnts.jpg', pad: 0.08 },   // round seal: fill more of the tile
-  { code: 'nbp', file: 'NBP Funds.png', pad: 0.08 },
-  { code: 'ubl', file: 'UBL FUNDS.png' },
+  { code: 'atlas', file: 'atlas.jpg', pad: 0.1 },
+  { code: 'meezan', file: 'meezan-pakistan funds.png', bg: '#f0f3fa', circleCut: true, pad: 0.05 },   // Al Meezan seal, grey backdrop removed
+  { code: 'nbp', file: 'NBP FUNDS.png', pad: 0.07 },
+  { code: 'ubl', file: 'Al ameen funds of UBL.png', crop: { bottom: 0.475 }, pad: 0.14 },   // Al-Ameen pattern only: its text cannot be read at icon size
+  { code: 'mcb', file: 'MCB FUNDS.png', crop: { bottom: 0.5 }, pad: 0.14 },   // the wordmark is unreadable at icon size; keep the mark
 ];
 
-mkdirSync(OUT, { recursive: true });
-const r = Math.round(SIZE * RADIUS);
-const mask = Buffer.from(`<svg width="${SIZE}" height="${SIZE}"><rect width="${SIZE}" height="${SIZE}" rx="${r}" ry="${r}" fill="#fff"/></svg>`);
-
-for (const { code, file, pad = PAD, cropTop } of LOGOS) {
-  const inner = Math.round(SIZE * (1 - 2 * pad));
-  let src = sharp(join(SRC, file));
-  if (cropTop) {
-    const m = await src.metadata();
-    src = sharp(await src.extract({ left: 0, top: 0, width: m.width, height: Math.round(m.height * cropTop) }).toBuffer());
-  }
-  const trimmed = await src
-    .flatten({ background: '#ffffff' })
-    .trim({ background: '#ffffff', threshold: 28 })
-    .resize(inner, inner, { fit: 'contain', background: '#ffffff' })
-    .toBuffer();
-  await sharp({ create: { width: SIZE, height: SIZE, channels: 4, background: '#ffffff' } })
-    .composite([{ input: trimmed, gravity: 'centre' }, { input: mask, blend: 'dest-in' }])
-    .webp({ quality: 90, alphaQuality: 100 })
-    .toFile(join(OUT, `${code}.webp`));
+for (const dir of OUT) mkdirSync(dir, { recursive: true });
+for (const { code, file, ...opts } of LOGOS) {
+  const src = join(SRC, file);
+  if (!existsSync(src)) { console.log(`amc-logos/${code}.webp kept (no ${file})`); continue; }
+  const buf = await prepare(src, opts);
+  for (const dir of OUT) await render(buf, join(dir, `${code}.webp`), { pad: opts.pad, shape: 'tile' });
   console.log(`amc-logos/${code}.webp`);
 }

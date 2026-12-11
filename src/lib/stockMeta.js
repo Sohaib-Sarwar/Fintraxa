@@ -1,4 +1,5 @@
 import stockMetaData from '../data/stockMeta.json';
+import { officialStockLogo } from './stockLogos.js';
 
 const metaMap = stockMetaData.stocks || {};
 
@@ -17,7 +18,7 @@ export function getStockName(symbol, apiCompanyName) {
  */
 export function getStockLogo(symbol) {
   const sym = symbol?.toUpperCase()?.replace(/XD$/, '');
-  return metaMap[sym]?.localLogo || null;
+  return officialStockLogo(sym) || metaMap[sym]?.localLogo || null;
 }
 
 /**
