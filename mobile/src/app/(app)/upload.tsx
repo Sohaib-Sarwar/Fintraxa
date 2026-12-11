@@ -4,6 +4,7 @@ import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, { Easing, FadeIn, FadeInDown, ZoomIn } from 'react-native-reanimated';
 import { DOC_LABEL, Identity, TYPE_LABEL, type DocKind } from '@/features/upload/Identity';
+import { noActivityView, type ImportSummary, type NoActivityView } from '@/features/upload/noActivity';
 import { useRecentUploads } from '@/features/upload/recent';
 import { ScanDoc, StepList, type Step } from '@/features/upload/Steps';
 import {
@@ -35,7 +36,7 @@ type Phase = 'pick' | 'work' | 'password' | 'review' | 'saving' | 'done' | 'erro
 type Match = 'new' | 'saved' | 'check' | 'complete';
 type SavedResult = { added: number; skipped: number; completed?: number; addedRows?: DividendLine[]; updated?: { row: DividendLine; m: DividendMatch }[] };
 type Ident = { kind: DocKind; source: { code: string; name: string }; items: string[]; pages?: number };
-type FundOutcome = { importId: string; rows: StagedRow[]; repeat: string | null };
+type FundOutcome = { importId: string; rows: StagedRow[]; repeat: string | null; summary?: ImportSummary };
 
 const STEPS: Step[] = [
   { id: 'read', label: 'Reading', state: 'pending' },
@@ -71,6 +72,46 @@ function Stat({ icon, n, label, tint }: { icon: ReactNode; n: number; label: str
       <Text style={styles.statNum}>{n}</Text>
       <Text style={styles.small}>{label}</Text>
     </View>
+  );
+}
+
+/** A fund statement with no transactions: what it says, each fund's units and value, and any note to check. */
+function NoActivityCard({ view, money }: { view: NoActivityView; money: (v: string) => string }) {
+  const tint = view.tone === 'ok' ? dark.pos : dark.warn;
+  const Icon = view.tone === 'ok' ? CircleCheck : AlertTriangle;
+  return (
+    <Animated.View entering={FadeInDown.duration(260).easing(EASE)}>
+      <BlackGlass liquid style={[styles.panel, styles.naCard]}>
+        <View style={styles.naHead} accessible accessibilityRole="summary" accessibilityLabel={`${view.title}. ${view.body}`}>
+          <View style={[styles.statIcon, styles.naIcon, { backgroundColor: alpha(tint, 0.16) }]}><Icon size={18} color={tint} /></View>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={styles.naTitle}>{view.title}</Text>
+            {view.from && view.to ? <Text style={styles.small}>{shortDate(view.from)} – {shortDate(view.to)}</Text> : null}
+          </View>
+        </View>
+        <Text style={styles.naBody}>{view.body}</Text>
+        {view.funds.map((f) => (
+          <View key={f.key} style={[styles.row, { minHeight: 52 }]}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={styles.rowTitle} numberOfLines={1}>{f.fund}</Text>
+              <Text style={styles.figures} numberOfLines={1}>{f.units != null ? `${units(Number(f.units))} u` : 'Units not printed'}{f.unitClass ? ` · ${f.unitClass}` : ''}</Text>
+            </View>
+            {f.value != null ? (
+              <View style={styles.rowEnd}>
+                <Text style={styles.amt}>{money(f.value)}</Text>
+                {f.valueDate ? <Text style={styles.small}>{shortDate(f.valueDate)}</Text> : null}
+              </View>
+            ) : null}
+            <View style={[styles.naDot, { backgroundColor: f.ok ? dark.pos : dark.warn }]} />
+          </View>
+        ))}
+        {view.notes.map((n) => (
+          <View key={n} style={[styles.naNote, { backgroundColor: alpha(dark.warn, 0.1), borderColor: alpha(dark.warn, 0.28) }]}>
+            <Text style={styles.naNoteText}>{n}</Text>
+          </View>
+        ))}
+      </BlackGlass>
+    </Animated.View>
   );
 }
 
@@ -197,9 +238,9 @@ export default function Upload() {
       const dup = rows.filter((x) => x.review_status === 'duplicate').length;
       step('dupes', 'done', dup ? `${dup} already in portfolio` : 'None');
       step('totals', 'done', 'Units reconciled');
-      step('fifo', 'done', `${added} booked`);
+      step('fifo', 'done', rows.length ? `${added} booked` : 'No transactions');
       ['mf-ledger', 'mf-pending-review', 'mf-imports', 'snapshots'].forEach((q) => qc.invalidateQueries({ queryKey: [q] }));
-      setFund({ importId: out.import_id, rows, repeat: out.duplicate_file ? (rows[0]?.trade_date ?? '') : null });
+      setFund({ importId: out.import_id, rows, repeat: out.duplicate_file ? (rows[0]?.trade_date ?? '') : null, summary: out.summary });
       haptic.success();
       setTimeout(() => setPhase('done'), 500);
     } catch (e) {
@@ -445,6 +486,7 @@ export default function Upload() {
     const dups = fund.rows.filter((x) => x.review_status === 'duplicate');
     const open = fund.rows.filter((x) => OPEN_STAGED.includes(x.review_status));
     const other = fund.rows.filter((x) => !added.includes(x) && !dups.includes(x) && !open.includes(x));
+    const empty = fund.repeat ? null : noActivityView(fund.summary, fund.rows.length);
     const fundRow = (r: StagedRow, i: number, locked = false) => {
       const u = r.unit_delta !== null ? Number(r.unit_delta) : null;
       const amt = r.gross_amount ?? r.net_amount;
@@ -457,13 +499,14 @@ export default function Upload() {
       );
     };
     return (
-      <Screen back title={fund.repeat ? 'Already imported' : 'Imported'} right={history}>
+      <Screen back title={fund.repeat ? 'Already imported' : empty ? 'No transactions' : 'Imported'} right={history}>
         {ident ? <Identity kind={ident.kind} source={ident.source} items={ident.items} pages={ident.pages} fileName={file?.name} animate={false} /> : null}
-        <BlackGlass liquid style={styles.stats}>
+        {empty ? <NoActivityCard view={empty} money={(v) => rs(v, 2)} /> : null}
+        {empty ? null : <BlackGlass liquid style={styles.stats}>
           <Stat icon={<CirclePlus size={16} color={GLASS_INK} />} n={fund.repeat ? 0 : added.length} label="Added" />
           <Stat icon={<CopyCheck size={16} color={GLASS_INK2} />} n={fund.repeat ? fund.rows.length : dups.length} label="Had" />
           <Stat icon={<AlertTriangle size={15} color={dark.warn} />} n={open.length} label="Waiting" tint={open.length ? dark.warn : undefined} />
-        </BlackGlass>
+        </BlackGlass>}
         {fund.repeat ? (
           <BlackGlass liquid style={[styles.notice, { marginTop: space.md }]}>
             <CopyCheck size={18} color={GLASS_INK} />
@@ -703,4 +746,12 @@ const styles = StyleSheet.create({
   doneBadge: { width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center', marginBottom: space.sm },
   doneTitle: { color: GLASS_INK, fontFamily: font.bold, fontSize: 20, textAlign: 'center' },
   actions: { flexDirection: 'row', gap: space.sm },
+  naCard: { paddingVertical: space.md },
+  naHead: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  naIcon: { width: 36, height: 36, borderRadius: 18 },
+  naTitle: { color: GLASS_INK, fontFamily: font.bold, fontSize: 16 },
+  naBody: { color: GLASS_INK2, fontFamily: font.regular, fontSize: 13, lineHeight: 19, marginTop: space.sm, marginBottom: space.sm },
+  naDot: { width: 8, height: 8, borderRadius: 4 },
+  naNote: { marginTop: space.sm, padding: space.md, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth },
+  naNoteText: { color: GLASS_INK, fontFamily: font.regular, fontSize: 12.5, lineHeight: 18 },
 });

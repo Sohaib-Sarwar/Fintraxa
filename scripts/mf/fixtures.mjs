@@ -44,6 +44,56 @@ export function atlasStatement() {
   ])];
 }
 
+/**
+ * Atlas portal statement for a period with no activity (format seen from 2026-12-11): opening = closing, no rows,
+ * then the statement-wide tables. Every table below the fund block has dates and figures that are NOT transactions.
+ */
+export function atlasNoActivityStatement() {
+  return [page(1, [
+    [txt(527, 'Statement of Account')],
+    [txt(400, 'For the Period From 11-Dec-2026 to 11-Dec-2026')],
+    [txt(7, 'Registration Number : 99887'), txt(1031, 'Zakat Status'), txt(1150, ': Exempted')],
+    [txt(7, 'Mr. Testa Investorova'), txt(1031, 'Tax Status'), txt(1150, ': Applicable')],
+    [txt(1031, 'Tax Filing Status'), txt(1150, ': Filer')],
+    [txt(7, 'Atlas Islamic Money Market Fund - Growth Units'), txt(1030, 'Dividend Option: Reinvest')],
+    [txt(7, 'Atlas Islamic Money Market Fund')],
+    [txt(16, 'NAV Date'), txt(142, 'Transaction'), txt(306, 'Gross Amount'), txt(479, 'CGT'), txt(588, 'Zakat'), txt(680, 'Net Load'),
+      txt(791, 'Net Amount'), txt(916, 'Unit Price'), txt(1039, 'No. of Units'), txt(1162, 'Balance Units')],
+    [txt(7, 'Opening Balance as of 11-Dec-2026'), num(1249, '12.5000')],
+    [txt(7, 'Closing Balance as of 11-Dec-2026'), num(1249, '12.5000')],
+    [txt(7, 'Total Value of investment in Plan Atlas Islamic Money Market Fund - Growth Units as of 11-Dec-2026: Rs. 6,250.00')],
+    [txt(7, 'Dividend Payout - For the Period From 11-Dec-2026 to 11-Dec-2026')],
+    [txt(51, 'Date'), txt(301, 'Fund Name'), txt(571, 'Gross Dividend'), txt(748, 'WHT'), txt(877, 'Zakat'), txt(965, 'Other Deductions'), txt(1131, 'Net Dividend')],
+    [txt(64, '-'), txt(337, '-'), txt(621, '-'), txt(762, '-'), txt(894, '-'), txt(1022, '-'), txt(1172, '-')],
+    [txt(621, '-'), txt(762, '-'), txt(894, '-'), txt(1022, '-'), txt(1172, '-')],
+    [txt(7, 'Summary of Investment - As of 11-Dec-2026')],
+    [txt(238, 'Fund Name'), txt(565, 'Type of Units'), txt(713, 'Units'), txt(831, 'Unit Price'), txt(982, 'Price Date'), txt(1116, 'Investment Value')],
+    [txt(7, 'Atlas Islamic Money Market Fund'), txt(582, 'CLASS A'), num(781, '12.5000'), num(933, '500.0000'), txt(986, '10-Dec-2026'), num(1252, '6,250.00')],
+    [num(1252, '6,250.00')],
+    [txt(7, 'Mode of Unit Holding - As of 11-Dec-2026')],
+    [txt(484, 'AMC Electronic'), txt(791, 'Physical')],
+    [txt(162, 'Fund Name'), txt(981, 'CDS Book Entry'), txt(1165, 'Total')],
+    [txt(435, 'Available'), txt(559, 'Block / Pledge'), txt(718, 'Available'), txt(842, 'Block / Pledge')],
+    [txt(7, 'Atlas Islamic Money Market Fund'), num(530, '12.5000'), txt(668, '-'), txt(809, '-'), txt(951, '-'), txt(1099, '-'), num(1250, '12.5000')],
+    [txt(7, 'For Atlas Asset Management Limited')],
+    [txt(1179, 'Page'), txt(1226, '1')],
+  ])];
+}
+
+/** The same statement with one sale in the period and a cash dividend in the Dividend Payout table. */
+export function atlasWithPayoutStatement() {
+  const [lines] = atlasNoActivityStatement();
+  const rows = lines.map((l) => l.cells);
+  rows[1] = [txt(400, 'For the Period From 01-Dec-2026 to 11-Dec-2026')];
+  rows[8] = [txt(7, 'Opening Balance as of 01-Dec-2026'), num(1249, '-')];
+  rows.splice(9, 0, [txt(7, '05-Dec-2026'), txt(96, 'Online Sale'), num(402, '6,250.00'), num(509, '-'), num(624, '-'), num(739, '-'),
+    num(871, '6,250.00'), num(981, '500.0000'), num(1117, '12.5000'), num(1248, '12.5000')]);
+  rows[10] = [txt(7, 'Closing Balance as of 11-Dec-2026'), num(1249, '12.5000')];
+  const payout = rows.findIndex((c) => c[0]?.text === '-' && c.length === 7);
+  rows[payout] = [txt(52, '09-Dec-2026'), txt(250, 'Atlas Islamic Money Market Fund'), num(660, '100.00'), num(780, '15.00'), num(915, '-'), num(1060, '-'), num(1210, '85.00')];
+  return [page(1, rows)];
+}
+
 export function nbpStatement() {
   return [page(1, [
     [txt(250, 'For the Period 25-SEP-26 to 31-OCT-26')],

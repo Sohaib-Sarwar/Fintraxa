@@ -12,6 +12,7 @@ import * as Crypto from 'expo-crypto';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { toTradeRows } from '@/data/engines';
+import type { ImportSummary } from './noActivity';
 import { sha256Hex } from './sha256';
 import { holdSession } from '@/lib/activity';
 import { supabase } from '@/lib/supabase';
@@ -162,7 +163,7 @@ export async function saveDividends(uid: string, rows: DividendLine[]) {
   return { added: r.added ?? 0, completed: r.completed ?? 0, skipped: r.skipped ?? 0 };
 }
 
-export type FundImport = { import_id: string; status: string; summary?: { events?: number; auto_approved?: number; needs_review?: number; duplicates?: number; sections?: number; period?: { start?: string; end?: string } | null }; duplicate_file?: boolean };
+export type FundImport = { import_id: string; status: string; summary?: ImportSummary; duplicate_file?: boolean };
 
 export async function importFund(storagePath: string, label: string): Promise<FundImport> {
   const { data, error } = await supabase.functions.invoke('mf-import', { body: { storage_path: storagePath, file_label: label.replace(/[^\w .()-]/g, '').slice(0, 80) } });

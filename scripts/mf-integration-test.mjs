@@ -15,6 +15,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import Decimal from 'decimal.js';
 import { loadEnv, requireEnv } from './lib/env.mjs';
+import { pdfOf } from './lib/pdfOf.mjs';
+import { atlasNoActivityStatement } from './mf/fixtures.mjs';
 import { computePortfolio } from '../src/lib/mf/engine.js';
 
 const env = loadEnv();
@@ -147,6 +149,38 @@ await check('profit from the live ledger matches the AMC\'s own "To Date" figure
   const diff = p.totals.netProfit.minus(total).abs();
   assert(diff.lte(entries.length * 0.5), `engine ${p.totals.netProfit.toFixed(2)} vs AMC ${total.toFixed(0)}`);
   console.log(`   engine net profit ${p.totals.netProfit.toFixed(2)} vs AMC-reported ${total.toFixed(0)} (statements round to the rupee)`);
+});
+
+// A statement for a period with no activity (made-up Atlas data): never a junk row, never left "waiting".
+await check('a statement with no activity is approved with its balance check, and adds nothing', async () => {
+  await sb.rpc('mf_qa_purge_my_data');
+  const asPdf = (pages) => pdfOf(pages.map((lines) => lines.map((l) => l.cells.map((c) => [c.text, Math.round(c.x0 * 0.6)]))));
+  const put = async (bytes) => {
+    const path = `${uid}/${createHash('sha256').update(bytes).digest('hex')}.pdf`;
+    const { error } = await sb.storage.from('mf-statements').upload(path, bytes, { contentType: 'application/pdf', upsert: false });
+    if (error && !/exists|duplicate/i.test(error.message)) throw new Error(`upload: ${error.message}`);
+    return invoke(path);
+  };
+  // 1 Dec: the first statement for this fund opens with units bought earlier → one opening-balance row to confirm.
+  const first = atlasNoActivityStatement();
+  for (const l of first[0]) for (const c of l.cells) c.text = c.text.replace(/11-Dec-2026/g, '01-Dec-2026');
+  const a = await put(asPdf(first));
+  assert(a.summary.events === 1, `first statement rows: ${a.summary.events}`);
+  const { data: open } = await sb.from('mf_staged_transactions').select('id').eq('import_id', a.import_id).in('review_status', ['pending_review', 'requires_attention']);
+  const { error: apErr } = await sb.rpc('mf_approve_staged', { p_import_id: a.import_id, p_staged_ids: open.map((x) => x.id), p_idempotency_key: randomUUID(), p_mode: 'manual' });
+  assert(!apErr, `approve opening: ${apErr?.message}`);
+  const before = await ledgerCount();
+  // 11 Dec: nothing happened since → no rows, approved, the balance matches the ledger.
+  const b = await put(asPdf(atlasNoActivityStatement()));
+  assert(b.summary.events === 0, 'no rows');
+  assert(b.status === 'approved', `status ${b.status}`);
+  assert(b.summary.no_activity === true, 'no_activity');
+  const bal = JSON.stringify(b.summary.balances.map((x) => [x.status, x.closing, x.value]));
+  assert(bal === JSON.stringify([['ok', '12.5000', '6250.00']]), `balances ${bal}`);
+  assert((await ledgerCount()) === before, 'ledger unchanged');
+  const { count: junk } = await sb.from('mf_staged_transactions').select('id', { count: 'exact', head: true }).eq('import_id', b.import_id);
+  assert(junk === 0, 'nothing staged');
+  await sb.rpc('mf_qa_purge_my_data');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

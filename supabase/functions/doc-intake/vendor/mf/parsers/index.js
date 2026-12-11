@@ -25,6 +25,18 @@ const DETECTORS = [
 
 export const SUPPORTED_AMCS = ['Atlas', 'MCB / Alhamra', 'Meezan', 'NBP', 'UBL'];
 
+const units = (t) => (t == null || /^[-–—]$/.test(String(t).trim()) ? 0 : Number(String(t).replace(/[,\s]/g, '').replace(/^\((.*)\)$/, '-$1')));
+
+/**
+ * A statement for a period with no activity: every fund block prints a closing balance equal to its opening
+ * balance. A block whose balance moved while no row was read means rows were missed — that is not "no activity".
+ */
+export const isBalanceOnly = (parsed) => {
+  const secs = parsed?.sections ?? [];
+  return secs.length > 0 && secs.every((s) => s.opening_line_id && s.closing_line_id
+    && Number.isFinite(units(s.opening_units_text)) && units(s.opening_units_text) === units(s.closing_units_text));
+};
+
 export function detectAmc(pages) {
   const text = pages.flat().map((l) => l.text).join('\n');
   const scores = DETECTORS.map((d) => ({ d, n: (text.match(new RegExp(d.re.source, 'gi')) ?? []).length }))
@@ -46,12 +58,17 @@ export function parseStatement(pages) {
   // AMCs publish several layouts (monthly statement, portal/app date-range
   // statement, …). The specific parser knows the main one; anything it does
   // not recognise goes to the general table reader.
+  //
+  // A statement whose period had no activity is still a statement: the specific parser recognises its
+  // layout (every fund block prints opening = closing) and returns it with no events. Only a document the
+  // specific parser could not read goes to the general reader — never one it read correctly as empty, or the
+  // general reader turns summary tables into transactions.
   let parsed = d.parse(pages);
-  if (!parsed.events.length) {
+  if (!parsed.events.length && !isBalanceOnly(parsed)) {
     const generic = parseGeneric(pages, { amcName: AMC_DISPLAY[d.code] ?? null });
     if (generic.events.length) parsed = generic;
   }
-  if (!parsed.events.length) {
+  if (!parsed.events.length && !isBalanceOnly(parsed)) {
     throw new UnsupportedStatementError(
       `This looks like a ${AMC_DISPLAY[d.code] ?? d.code} document, but no transaction table was found in it. If it is an account or transaction statement, please send it to support so its layout can be added.`);
   }

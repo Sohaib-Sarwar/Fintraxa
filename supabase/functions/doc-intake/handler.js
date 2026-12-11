@@ -60,7 +60,8 @@ const fundPreview = (parsed) => {
     nav: e.nav_text,
     amount: e.gross_amount_text ?? e.net_amount_text ?? e.amount_text,
   }));
-  const funds = [...new Set(events.map((e) => e.fund).filter(Boolean))];
+  // A statement with no transactions in its period still names its funds (it confirms their balances).
+  const funds = [...new Set([...events.map((e) => e.fund), ...(parsed.sections ?? []).map((s) => s.fund_name_printed)].filter(Boolean))];
   return { funds, count: events.length, events: events.slice(0, 80) };
 };
 

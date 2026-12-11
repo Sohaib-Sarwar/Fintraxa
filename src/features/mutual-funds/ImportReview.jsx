@@ -11,6 +11,7 @@ import { useFx, FxCard, Seg, Chip as FxChip, FONT_NUM } from '../../components/f
 import DateField from '../../components/fx/DateField';
 import { useDeleteImport } from '../../lib/mf/mutations';
 import AmcLogo from './AmcLogo';
+import NoActivityNotice from './NoActivityNotice';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
@@ -153,6 +154,8 @@ export default function ImportReview() {
         <Stat label="Duplicates skipped" value={counts.duplicate ?? 0} />
         <Stat label="CGT on added rows" value={formatNumber(cgtTotal, 2)} />
       </Box>
+
+      {imp.status !== 'failed' && <NoActivityNotice summary={sum} rowCount={data.rows.length} sx={{ mb: 1.5 }} />}
 
       {recon.length > 0 && (
         <FxCard title="Funds in this statement" sx={{ mb: 1.5 }}>
