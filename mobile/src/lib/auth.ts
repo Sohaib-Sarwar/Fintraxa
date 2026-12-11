@@ -9,6 +9,7 @@ import { Platform } from 'react-native';
 import { create } from 'zustand';
 import { autoLockAction, signOutNotice } from '@core/session/policy.js';
 import { env } from './env';
+import { assertNotPwned } from './pwnedPassword';
 import { claimCache, forgetCache } from './queryClient';
 import { useApp } from './store';
 import { encryptedStorage, setSignedInProbe, supabase, wipeStoredSession } from './supabase';
@@ -137,6 +138,7 @@ export async function signIn(identifier: string, password: string) {
 }
 
 export async function signUp(fullName: string, email: string, password: string) {
+  await assertNotPwned(password); // leaked-password check (free plan: done here, not by Supabase Auth)
   const { data, error } = await supabase.auth.signUp({
     email: email.trim().toLowerCase(),
     password,

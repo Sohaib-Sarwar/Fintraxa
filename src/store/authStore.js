@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { supabase } from '../lib/supabase';
 import { forgetUserData } from '../lib/queryClient';
 import { signOutNotice } from '../lib/session/policy';
+import { assertNotPwned } from '../lib/auth/pwnedPassword';
 
 /**
  * Why the user was signed out, for the sign-in page (shared by all tabs through localStorage). 'manual' = the user
@@ -90,6 +91,7 @@ export const useAuthStore = create((set) => ({
 
   signUp: async (email, password, fullName) => {
     const normalizedEmail = String(email || '').trim().toLowerCase();
+    await assertNotPwned(password); // leaked-password check (free plan: done here, not by Supabase Auth)
     const { data, error } = await supabase.auth.signUp({
       email: normalizedEmail,
       password,
@@ -143,6 +145,7 @@ export const useAuthStore = create((set) => ({
   },
 
   updatePassword: async (password) => {
+    await assertNotPwned(password);
     const { error } = await supabase.auth.updateUser({ password });
     if (error) throw error;
     set({ recovering: false });
