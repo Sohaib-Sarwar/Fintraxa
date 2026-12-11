@@ -107,19 +107,25 @@ export const StockLogo = memo(function StockLogo({ symbol, size = 40, shape }: {
   );
 });
 
-/** `bleed`: the logo file is a full-colour square (KTrade's green tile) — it fills the circle instead of sitting
- * small inside a white disc. */
-const BROKER = {
-  akd: { src: require('../../assets/brokers/akd.webp'), bleed: false },
-  ktrade: { src: require('../../assets/brokers/ktrade.webp'), bleed: true },
-} as const;
+/**
+ * Broker logos (scripts/build-broker-logos.mjs, 2026-12-11): full-bleed squares on the brand face (AKD on white,
+ * KTrade on its green) with the mark fitted inside the circle crop, so one file reads as a circle, a squircle or a
+ * small badge.
+ */
+const BROKER: Record<string, number> = {
+  akd: require('../../assets/brokers/akd.webp'),
+  ktrade: require('../../assets/brokers/ktrade.webp'),
+};
+/** A broker's short name, as receipts show it beside Buy / Sell (owner, 2026-12-11: no "Securities"). */
+export const BROKER_SHORT: Record<string, string> = { akd: 'AKD', ktrade: 'KTrade' };
+export const brokerShort = (code: string) => BROKER_SHORT[code.toLowerCase()] ?? code.toUpperCase();
 
-export const BrokerLogo = memo(function BrokerLogo({ code, size = 44 }: { code: string; size?: number }) {
-  const b = BROKER[code as keyof typeof BROKER];
-  if (!b) return <Initials text={code} size={size} />;
+export const BrokerLogo = memo(function BrokerLogo({ code, size = 44, shape }: { code: string; size?: number; shape?: LogoShape }) {
+  const src = BROKER[code.toLowerCase()];
+  if (!src) return <Initials text={code} size={size} shape={shape} />;
   return (
-    <View style={[styles.circle, { width: size, height: size, borderRadius: size / 2, backgroundColor: '#FFFFFF', overflow: 'hidden' }]}>
-      <Bundled source={b.src} style={b.bleed ? { width: size * 1.02, height: size * 1.02 } : { width: size * 0.72, height: size * 0.72 }} fit="cover" />
+    <View style={[styles.circle, { width: size, height: size, borderRadius: radius(size, shape), backgroundColor: '#FFFFFF' }]}>
+      <Bundled source={src} style={{ width: size, height: size }} fit="cover" />
     </View>
   );
 });
