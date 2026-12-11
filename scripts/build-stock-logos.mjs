@@ -25,15 +25,24 @@ const LOGOS = [
   { symbol: 'MCB', file: 'MCB_Bank_Limited_logo_(2026).svg', pad: 0.08 },
 ];
 
-/** Nest a source SVG, scaled to fit the circle, in a white 256-unit square. */
+/**
+ * A source SVG, scaled to fit the circle, on a white 256-unit square — written plainly (one <g transform>, fills as
+ * attributes, no <style> or nested <svg>) because Android's SVG renderers handle CSS classes and nested viewports
+ * unevenly. Supports the flat path / polygon / rect / circle art that logo files use; anything else is refused.
+ */
 function vectorTile(svg, pad) {
   const vb = svg.match(/viewBox="([^"]+)"/)?.[1].trim().split(/[\s,]+/).map(Number);
   if (!vb || vb.length !== 4) throw new Error('source SVG has no viewBox');
   const { w, h } = fitBox(vb[2] / vb[3], { pad, shape: 'circle' });
-  const inner = svg.replace(/<\?xml[^>]*>/, '').replace(/<title>[\s\S]*?<\/title>/g, '')
-    .replace(/<svg\b[^>]*>/, `<svg x="${(SIZE - w) / 2}" y="${(SIZE - h) / 2}" width="${w}" height="${h}" viewBox="${vb.join(' ')}">`)
+  const k = w / vb[2];
+  const fills = Object.fromEntries([...svg.matchAll(/\.([\w-]+)\s*\{\s*fill:\s*([^;}\s]+)\s*;?\s*\}/g)].map((m) => [m[1], m[2]]));
+  const body = svg.replace(/<\?xml[^>]*>/, '').replace(/<title>[\s\S]*?<\/title>/g, '').replace(/<style>[\s\S]*?<\/style>/g, '')
+    .replace(/<\/?svg\b[^>]*>/g, '').replace(/\sid="[^"]*"/g, '')
+    .replace(/\sclass="([^"]+)"/g, (_, c) => { if (!fills[c]) throw new Error(`no fill for class ${c}`); return ` fill="${fills[c]}"`; })
     .replace(/\s*\n\s*/g, ' ').trim();
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}"><rect width="${SIZE}" height="${SIZE}" fill="#fff"/>${inner}</svg>\n`;
+  if (/class=|<style|<use|<image|<defs/.test(body)) throw new Error('unsupported SVG content');
+  const t = `translate(${((SIZE - w) / 2).toFixed(2)} ${((SIZE - h) / 2).toFixed(2)}) scale(${k.toFixed(6)}) translate(${-vb[0]} ${-vb[1]})`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 ${SIZE} ${SIZE}"><rect width="${SIZE}" height="${SIZE}" fill="#fff"/><g transform="${t}">${body}</g></svg>\n`;
 }
 
 for (const { symbol, file, pad, ...opts } of LOGOS) {

@@ -6,12 +6,12 @@ import { saveInvoicePdf } from '@/lib/saveInvoice';
 import { money } from '@/lib/format';
 import { useHidden } from '@/ui/Figures';
 import { BankLogo, CategoryIcon } from '@/ui/Logos';
-import { receiptDate, receiptFileName, ReceiptScreen, type ReceiptRow } from '@/ui/Receipt';
+import { LOGO_SIZE, ReceiptLogo, receiptDate, receiptFileName, ReceiptScreen, type ReceiptSection } from '@/ui/Receipt';
 
 const KIND: Record<string, string> = { active: 'Income', passive: 'Passive income', spend: 'Expense', transfer: 'Moved to savings or investments' };
 
 /**
- * One income / expense as a formal receipt (black glass), filling the screen with no scrolling (owner, 2026-11-15).
+ * One income / expense as a receipt on black (ui/Receipt.tsx), filling the screen (owner, 2026-11-15 / 2026-12-11).
  * Only what a bank slip shows (owner, 2026-11-26): amount, category, date, account, note. Savings profit shows its
  * bank's logo, the account, the gross profit, the tax the bank withheld (and its rate) and the net credited.
  * Edit / Delete live on the list's long-press sheet. Download (top right) saves the slip as an image; when an official
@@ -35,32 +35,33 @@ export default function TransactionDetail() {
   const savings = !!acct && !!gross;
   const category = t.categories?.name ?? 'Uncategorised';
 
-  const rows: ReceiptRow[] = [
+  // Owner, 2026-12-11: the date on top, then the money down to the net; savings profit does not repeat its category
+  // (the status pill already says "Savings profit").
+  const taxed = !!gross && tax.gt(0);
+  const sections: ReceiptSection[] = [{ rows: [
     { label: 'Date', value: receiptDate(t.date) },
-    // The title is the account for savings profit, so the category still needs its row; otherwise the title is it.
-    ...(savings ? [{ label: 'Category', value: category }] : []),
     ...(acct && !savings ? [{ label: 'Account', value: [acct.bank_name, acct.name].filter(Boolean).join(' · ') }] : []),
-    ...(gross && tax.gt(0) ? [
-      { label: savings ? 'Gross profit' : 'Gross amount', value: rs(gross.toFixed(2)) },
+    ...(taxed ? [
+      { label: savings ? 'Gross profit' : 'Gross amount', value: rs(gross!.toFixed(2)) },
       { label: `Tax withheld${rate ? ` (${rate.toDecimalPlaces(1).toString()}%)` : ''}`, value: `−${rs(tax.toFixed(2))}` },
       { label: savings ? 'Net credited' : 'Net amount', value: rs(t.amount), strong: true },
     ] : []),
     ...(t.notes ? [{ label: 'Note', value: t.notes }] : []),
-  ];
+  ] }];
 
   return (
     <ReceiptScreen
       file={receiptFileName(savings ? acct!.name : category, t.date)}
       invoice={doc ? { title: doc.title, sub: `${doc.title} · PDF · ${fileSize(doc.bytes)}`, save: () => saveInvoicePdf(doc) } : null}
       receipt={{
-        icon: savings ? <BankLogo symbol={acct!.bank_symbol} size={48} /> : <CategoryIcon icon={t.categories?.icon} size={48} tone="glass" />,
+        icon: <ReceiptLogo>{savings ? <BankLogo symbol={acct!.bank_symbol} size={LOGO_SIZE} shape="square" /> : <CategoryIcon icon={t.categories?.icon} size={LOGO_SIZE} tone="glass" shape="square" />}</ReceiptLogo>,
         title: savings ? acct!.name : category,
         subtitle: savings ? acct!.bank_name ?? undefined : undefined,
         amount: `${credit ? '+' : '−'}${rs(t.amount)}`,
         positive: credit,
         negative: !credit && t.categories?.kind !== 'transfer',
         status: savings ? 'Savings profit' : KIND[t.categories?.kind ?? (credit ? 'active' : 'spend')] ?? (credit ? 'Income' : 'Expense'),
-        rows,
+        sections,
       }}
     />
   );

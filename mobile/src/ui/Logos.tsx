@@ -29,15 +29,22 @@ function Bundled({ source, style, fit }: { source: number; style: ImageStyle; fi
   return <Image source={source} style={style} contentFit={fit} accessibilityIgnoresInvertColors />;
 }
 
+/**
+ * Logo shape: a circle in lists (default), or a plain full-bleed square (`square`) for a frame drawn around it —
+ * receipts put it in a squircle (ui/Squircle.tsx, owner 2026-12-11).
+ */
+export type LogoShape = 'circle' | 'square';
+const radius = (size: number, shape: LogoShape = 'circle') => (shape === 'square' ? 0 : size / 2);
+
 /** Letters on a soft tile whose hue comes from the name, so the same company always looks the same. */
-function Initials({ text, size }: { text: string; size: number }) {
+function Initials({ text, size, shape }: { text: string; size: number; shape?: LogoShape }) {
   const p = useTheme();
   let h = 0;
   for (const ch of text) h = (h * 31 + ch.charCodeAt(0)) % 360;
   const bg = p.mode === 'dark' ? `hsl(${h}, 32%, 22%)` : `hsl(${h}, 55%, 90%)`;
   const fg = p.mode === 'dark' ? `hsl(${h}, 70%, 82%)` : `hsl(${h}, 45%, 30%)`;
   return (
-    <View style={[styles.circle, { width: size, height: size, borderRadius: size / 2, backgroundColor: bg }]}>
+    <View style={[styles.circle, { width: size, height: size, borderRadius: radius(size, shape), backgroundColor: bg }]}>
       <Text variant="label" style={{ color: fg, fontSize: Math.round(size * 0.34), fontFamily: 'Inter_700Bold' }}>{text.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase()}</Text>
     </View>
   );
@@ -52,13 +59,13 @@ const BANK_LOGOS: Record<string, number> = {
 };
 
 /** A savings account's bank (owner, 2026-11-15): its own logo when bundled, otherwise its PSX stock logo. */
-export const BankLogo = memo(function BankLogo({ symbol, size = 40 }: { symbol: string | null | undefined; size?: number }) {
+export const BankLogo = memo(function BankLogo({ symbol, size = 40, shape }: { symbol: string | null | undefined; size?: number; shape?: LogoShape }) {
   const p = useTheme();
   const own = symbol ? BANK_LOGOS[symbol.toUpperCase()] : undefined;
-  if (!symbol) return <Initials text="B" size={size} />;
-  if (!own) return <StockLogo symbol={symbol} size={size} />;
+  if (!symbol) return <Initials text="B" size={size} shape={shape} />;
+  if (!own) return <StockLogo symbol={symbol} size={size} shape={shape} />;
   return (
-    <View style={[styles.circle, { width: size, height: size, borderRadius: size / 2, backgroundColor: p.surface3 }]}>
+    <View style={[styles.circle, { width: size, height: size, borderRadius: radius(size, shape), backgroundColor: p.surface3 }]}>
       <Bundled source={own} style={{ width: size, height: size }} fit="cover" />
     </View>
   );
@@ -70,22 +77,22 @@ export const BankLogo = memo(function BankLogo({ symbol, size = 40 }: { symbol: 
  * so the image fills the whole circle. Disk-cached by expo-image; initials if there is none. A WebP inside a
  * receipt capture is drawn with React Native's Image (see `CaptureSafe`).
  */
-export const StockLogo = memo(function StockLogo({ symbol, size = 40 }: { symbol: string; size?: number }) {
+export const StockLogo = memo(function StockLogo({ symbol, size = 40, shape }: { symbol: string; size?: number; shape?: LogoShape }) {
   const p = useTheme();
   const plain = useContext(CaptureSafe);
   const [failed, setFailed] = useState(false);
   const path = stockLogoPath(symbol);
-  if (failed || !path) return <Initials text={symbol} size={size} />;
+  if (failed || !path) return <Initials text={symbol} size={size} shape={shape} />;
   const uri = `${env.webApp}${path}`;
   if (plain && isBitmapStockLogo(symbol)) {
     return (
-      <View style={[styles.circle, { width: size, height: size, borderRadius: size / 2, backgroundColor: p.surface3 }]}>
+      <View style={[styles.circle, { width: size, height: size, borderRadius: radius(size, shape), backgroundColor: p.surface3 }]}>
         <PlainImage source={{ uri }} style={{ width: size, height: size }} resizeMode="cover" onError={() => setFailed(true)} accessibilityIgnoresInvertColors />
       </View>
     );
   }
   return (
-    <View style={[styles.circle, { width: size, height: size, borderRadius: size / 2, backgroundColor: p.surface3 }]}>
+    <View style={[styles.circle, { width: size, height: size, borderRadius: radius(size, shape), backgroundColor: p.surface3 }]}>
       <Image
         source={{ uri }}
         style={{ width: size, height: size }}
@@ -117,10 +124,17 @@ export const BrokerLogo = memo(function BrokerLogo({ code, size = 44 }: { code: 
   );
 });
 
-export const AmcLogo = memo(function AmcLogo({ code, name, size = 40 }: { code: string | null; name?: string | null; size?: number }) {
+export const AmcLogo = memo(function AmcLogo({ code, name, size = 40, shape }: { code: string | null; name?: string | null; size?: number; shape?: LogoShape }) {
   const p = useTheme();
   const src = code ? AMC[code as keyof typeof AMC] : undefined;
-  if (!src) return <Initials text={name ?? code ?? 'MF'} size={size} />;
+  if (!src) return <Initials text={name ?? code ?? 'MF'} size={size} shape={shape} />;
+  if (shape === 'square') {
+    return (
+      <View style={[styles.circle, { width: size, height: size, borderRadius: radius(size, shape), backgroundColor: '#FFFFFF' }]}>
+        <Bundled source={src} style={{ width: size, height: size }} fit="cover" />
+      </View>
+    );
+  }
   return (
     <View style={[styles.circle, { width: size, height: size, borderRadius: size / 2, backgroundColor: '#FFFFFF', borderColor: p.border, borderWidth: StyleSheet.hairlineWidth }]}>
       <Bundled source={src} style={{ width: size * 0.74, height: size * 0.74 }} fit="contain" />
@@ -128,14 +142,14 @@ export const AmcLogo = memo(function AmcLogo({ code, name, size = 40 }: { code: 
   );
 });
 
-export const CategoryIcon = memo(function CategoryIcon({ icon, size = 40, tone = 'neutral' }: { icon: string | null | undefined; size?: number; tone?: 'neutral' | 'income' | 'selected' | 'accent' | 'glass' }) {
+export const CategoryIcon = memo(function CategoryIcon({ icon, size = 40, tone = 'neutral', shape }: { icon: string | null | undefined; size?: number; tone?: 'neutral' | 'income' | 'selected' | 'accent' | 'glass'; shape?: LogoShape }) {
   const p = useTheme();
   // 'glass': a quiet translucent disc for glass rows (owner: sleek, not coloured).
   const glassBg = p.mode === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(16,20,12,0.05)';
   const bg = tone === 'glass' ? glassBg : tone === 'accent' ? p.accent : tone === 'selected' ? p.ink : tone === 'income' ? p.posSoft : p.surface2;
   const fg = tone === 'accent' ? p.accentInk : tone === 'selected' ? p.bg : tone === 'income' ? p.pos : p.ink;
   return (
-    <View style={[styles.circle, { width: size, height: size, borderRadius: size / 2, backgroundColor: bg }]}>
+    <View style={[styles.circle, { width: size, height: size, borderRadius: radius(size, shape), backgroundColor: bg }]}>
       <MaterialIcons name={muiToGlyph(icon)} size={Math.round(size * 0.5)} color={fg} />
     </View>
   );
