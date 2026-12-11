@@ -208,3 +208,121 @@ test('a known AMC document with no transaction table explains itself', () => {
   const pages = [[{ id: 'p1-l1', page: 1, n: 1, text: 'UBL Fund Managers fund manager report', cells: [{ text: 'UBL Fund Managers fund manager report', x0: 0, x1: 200 }] }]];
   assert.throws(() => processStatement(pages), /no transaction table was found/);
 });
+
+// ── Atlas statements with no activity in their period (portal format, 2026-12-11) ──
+import { atlasNoActivityStatement, atlasWithPayoutStatement } from './fixtures.mjs';
+import { parseStatement } from '../../supabase/functions/_shared/mf/parsers/index.js';
+import { parseGeneric } from '../../supabase/functions/_shared/mf/parsers/generic.js';
+import { balanceCheck, balanceOnlyStatus } from '../../supabase/functions/_shared/mf/balance.js';
+
+test('Atlas: a statement with no transactions is a balance statement, not "unknown layout"', () => {
+  const r = processStatement(atlasNoActivityStatement());
+  assert.equal(r.amcCode, 'atlas');
+  assert.deepEqual(r.events, []);
+  assert.deepEqual(r.sections.map((s) => [s.key, s.opening?.units, s.closing?.units, s.valuation?.price, s.valuation?.date, s.valuation?.value]),
+    [['atlas islamic money market fund|GROWTH UNITS', '12.5000', '12.5000', '500.0000', '2026-12-10', '6250.00']]);
+  assert.equal(r.reconciliation[0].status, 'exact');
+  assert.equal(r.reconciliation[0].unit_chain.printed_closing, '12.5000');
+  assert.deepEqual(r.issues.filter((x) => x.severity !== 'info'), []);
+});
+
+test('Atlas: summary, payout and holding tables never become transactions or funds', () => {
+  const { parsed } = parseStatement(atlasNoActivityStatement());
+  assert.equal(parsed.parser, undefined, 'the Atlas reader, not the general one');
+  assert.deepEqual(parsed.sections.map((s) => s.fund_name_printed), ['Atlas Islamic Money Market Fund']);
+  // The general reader, if it ever sees this page, must not invent a fund from "Fund Name" or rows from summaries.
+  const g = parseGeneric(atlasNoActivityStatement(), { amcName: 'Atlas Asset Management Limited' });
+  assert.deepEqual(g.events, []);
+  assert.ok(!g.sections.some((s) => /^fund name$/i.test(s.fund_name_printed)));
+});
+
+test('Atlas: a sale in the period plus a cash dividend in the Dividend Payout table', () => {
+  const r = processStatement(atlasWithPayoutStatement());
+  assert.deepEqual(r.events.map(pick), [
+    { type: 'purchase', date: '2026-12-05', units: '12.5000', nav: '500.0000', gross: '6250.00', net: '6250.00', comps: '' },
+    { type: 'dividend_cash', date: '2026-12-09', units: null, nav: null, gross: '100.00', net: '85.00', comps: 'wht:15.00' },
+  ]);
+  assert.equal(r.events[0].review_status, 'pending_review');
+  assert.equal(r.events[1].review_status, 'requires_attention', 'a payout row is checked by the owner, never auto-approved');
+  assert.ok(r.reconciliation.every((x) => x.status !== 'material'));
+});
+
+test('balance check: a ledger short of the opening balance is reported, never filled in', () => {
+  const sections = [{ key: 'f|G', fundNamePrinted: 'Atlas Islamic Money Market Fund', unitClass: 'GROWTH UNITS',
+    opening: { units: '12.5000' }, closing: { units: '12.5000' }, valuation: { value: '6250.00', date: '2026-12-10' } }];
+  const gap = balanceCheck({ sections, continuity: [{ section_key: 'f|G', status: 'gap', ledger_units: '0.0001', statement_opening: '12.5000' }],
+    reconciliation: [], events: [], periodStart: '2026-12-11' });
+  assert.equal(gap[0].status, 'missing');
+  assert.equal(gap[0].difference, '12.4999');
+  assert.match(gap[0].message, /11 Dec 2026 with 12\.5000 units; your records have 0\.0001/);
+  assert.equal(balanceOnlyStatus(gap), 'completed_with_warnings');
+
+  const ok = balanceCheck({ sections, continuity: [{ section_key: 'f|G', status: 'continuous', ledger_units: '12.5000', statement_opening: '12.5000' }],
+    reconciliation: [], events: [], periodStart: '2026-12-11' });
+  assert.equal(ok[0].status, 'ok');
+  assert.equal(balanceOnlyStatus(ok), 'approved');
+  assert.equal(balanceOnlyStatus(ok, { issues: [{ code: 'UNCITED_LINE' }] }), 'completed_with_warnings');
+
+  const extra = balanceCheck({ sections, continuity: [{ section_key: 'f|G', status: 'gap', ledger_units: '20.0000', statement_opening: '12.5000' }],
+    reconciliation: [], events: [], periodStart: '2026-12-11' });
+  assert.equal(extra[0].status, 'extra');
+  assert.equal(extra[0].difference, '7.5000');
+});
+
+test('Atlas: two unit classes of one fund stay two holdings', () => {
+  const [lines] = atlasWithPayoutStatement();
+  const rows = lines.map((l) => l.cells);
+  const end = rows.findIndex((c) => /^Total Value of investment/.test(c[0]?.text ?? ''));
+  const head = rows[7];
+  rows.splice(end + 1, 0,
+    [{ text: 'Atlas Islamic Money Market Fund - Income Units', x0: 7, x1: 230 }],
+    [{ text: 'Atlas Islamic Money Market Fund', x0: 7, x1: 150 }],
+    head,
+    [{ text: 'Opening Balance as of 01-Dec-2026', x0: 7, x1: 160 }, { text: '3.0000', x0: 1221, x1: 1249 }],
+    [{ text: 'Closing Balance as of 11-Dec-2026', x0: 7, x1: 160 }, { text: '3.0000', x0: 1221, x1: 1249 }]);
+  const r = processStatement([lines.slice(0, 0).concat(rows.map((cells, k) => ({ id: `p1-l${k + 1}`, page: 1, n: k + 1, y: 800 - k * 12, text: cells.map((c) => c.text).join('    '), cells })))]);
+  const by = Object.fromEntries(r.sections.map((s) => [s.key, [s.opening?.units ?? null, s.closing?.units]]));
+  assert.deepEqual(by['atlas islamic money market fund|GROWTH UNITS'], [null, '12.5000']);
+  assert.deepEqual(by['atlas islamic money market fund|INCOME UNITS'], ['3.0000', '3.0000']);
+  assert.ok(r.reconciliation.every((x) => x.status !== 'material'));
+  // The payout row names the fund but not the class: it is not guessed onto either holding, it is flagged.
+  assert.ok(!r.events.some((e) => e.entry_type === 'dividend_cash'));
+  assert.ok([...r.issues, ...r.events.flatMap((e) => e.warnings)].some((w) => w.code === 'UNCITED_LINE'));
+});
+
+test('general reader: transaction headers without a type or trade-date word still read; summary headers do not', () => {
+  const cell = (x0, text) => ({ text, x0, x1: x0 + text.length * 4.6 });
+  const mk = (rows) => [rows.map((cells, k) => ({ id: `p1-l${k + 1}`, page: 1, n: k + 1, y: 800 - k * 12, text: cells.map((c) => c.text).join('    '), cells }))];
+  for (const [d, label] of [['Value Date', 'Transaction Detail'], ['NAV Date', 'Activity'], ['Effective Date', 'Remarks']]) {
+    const g = parseGeneric(mk([
+      [cell(10, 'Sample Income Fund')],
+      [cell(10, d), cell(100, label), cell(300, 'Units'), cell(400, 'NAV'), cell(500, 'Amount'), cell(600, 'Balance')],
+      [cell(10, '05-Dec-2026'), cell(100, 'Purchase'), cell(300, '10.0000'), cell(400, '100.0000'), cell(500, '1,000.00'), cell(600, '10.0000')],
+      [cell(10, '09-Dec-2026'), cell(100, 'Redemption'), cell(300, '(4.0000)'), cell(400, '101.0000'), cell(500, '404.00'), cell(600, '6.0000')],
+    ]));
+    assert.equal(g.events.length, 2, `${d} | ${label}`);
+  }
+  const s = parseGeneric(mk([
+    [cell(10, 'Summary of Investment - As of 11-Dec-2026')],
+    [cell(238, 'Fund Name'), cell(565, 'Type of Units'), cell(713, 'Units'), cell(831, 'Unit Price'), cell(982, 'Price Date'), cell(1116, 'Investment Value')],
+    [cell(7, 'Sample Income Fund'), cell(582, 'CLASS A'), cell(760, '6.0000'), cell(900, '101.0000'), cell(986, '10-Dec-2026'), cell(1200, '606.00')],
+  ]));
+  assert.deepEqual(s.events, []);
+});
+
+test('balance check: a statement that does not add up, or confirms nothing, is never "approved"', () => {
+  const sections = [{ key: 'f|G', fundNamePrinted: 'F', unitClass: 'G', opening: null, closing: { units: '12.5000' }, valuation: null }];
+  const bad = balanceCheck({ sections, continuity: [{ section_key: 'f|G', status: 'first_import' }],
+    reconciliation: [{ section_key: 'f|G', status: 'material' }], events: [], periodStart: '2026-12-01' });
+  assert.equal(bad[0].status, 'unreconciled');
+  assert.equal(balanceOnlyStatus(bad), 'completed_with_warnings');
+  assert.equal(balanceOnlyStatus([]), 'completed_with_warnings');
+});
+
+test('a balance that moved with no rows read is a misread, never "no activity"', () => {
+  const [lines] = atlasNoActivityStatement();
+  const closing = lines.find((l) => /^Closing Balance/.test(l.cells[0].text));
+  closing.cells[1] = { text: '15.0000', x0: 1221, x1: 1249 };
+  closing.text = closing.cells.map((c) => c.text).join('    ');
+  assert.throws(() => processStatement([lines]), /no transaction table was found/);
+});

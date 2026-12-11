@@ -64,8 +64,11 @@ export default function Imports() {
       )}
 
       {imports.map((imp) => {
-        const [label, color] = STATUS_LABEL[imp.status] ?? [imp.status, 'default'];
         const s = imp.summary ?? {};
+        const none = s.events === 0 && ['approved', 'completed_with_warnings'].includes(imp.status);
+        const [label, color] = none
+          ? (imp.status === 'approved' ? ['No transactions', 'default'] : ['No transactions · check', 'warning'])
+          : STATUS_LABEL[imp.status] ?? [imp.status, 'default'];
         return (
           <Card key={imp.id} sx={{ mb: 1, cursor: 'pointer' }} {...clickable(() => navigate(`/funds/imports/${imp.id}`))}
             aria-label={`Open import ${imp.file_label ?? ''}`}>

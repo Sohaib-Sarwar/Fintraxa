@@ -84,6 +84,12 @@ function isHeaderRow(line) {
 }
 
 const FUND_LINE = /\b(fund|plan|scheme|optimizer|portfolio)\b/i;
+/** A column title, not a fund ("Fund Name", "Plan Name", "Scheme"). */
+const COLUMN_TITLE = /^(fund|plan|scheme|portfolio)\s*(name|title)?\s*:?$/i;
+const SUMMARY_TABLE = /^(summary of investments?|investment summary|holdings? summary|portfolio summary|mode of unit holding|dividend payouts?\b|dividend summary)/i;
+const SUMMARY_COLUMN = /^(fund name|scheme name|plan name|type of units|investment value)$/i;
+const isSummaryHeading = (line, next) => line.cells.length === 1 && SUMMARY_TABLE.test(line.text.trim())
+  && !!next && next.cells.length >= 3 && !next.cells.some((c) => isDate(c.text) || isNum(c.text));
 
 export function parseGeneric(pages, { amcName = null } = {}) {
   const lines = pages.flat();
@@ -114,6 +120,9 @@ export function parseGeneric(pages, { amcName = null } = {}) {
     const l = lines[i];
     if (isHeaderRow(l)) {
       const a = readHeader(lines, i);
+      // A holdings / payout summary ("Fund Name | Type of Units | Units | Unit Price | Price Date | Investment
+      // Value") is not a transaction table: its header names the fund per row. Such a header ends the table.
+      if (l.cells.some((c) => SUMMARY_COLUMN.test(c.text.trim()))) { anchors = null; current = null; continue; }
       if (a.some((x) => x.key === 'units' || x.key === 'gross' || x.key === 'net' || x.key === 'amount' || x.key === 'inflow')) {
         anchors = a;
         const figureCols = a.filter((x) => !['tradeDate', 'priceDate', 'label'].includes(x.key));
@@ -128,6 +137,10 @@ export function parseGeneric(pages, { amcName = null } = {}) {
     }
     if (!anchors) continue;
     if (/^(IMPORTANT|Note\s*:|Disclaimer|This is (a|an) (computer|system|auto))/i.test(l.text.trim())) { anchors = null; current = null; continue; }
+    // Statement-wide summary tables (holdings, payouts, unit-holding mode) carry dates and figures that are not
+    // transactions: a heading for one (a lone title followed by a column header) stops reading rows until the next
+    // transaction header. A one-cell sub-row that merely starts with such words is not a heading.
+    if (isSummaryHeading(l, lines[i + 1])) { anchors = null; current = null; continue; }
 
     const first = l.cells[0]?.text ?? '';
     const dateCells = l.cells.filter((c) => isDate(c.text));
@@ -144,7 +157,7 @@ export function parseGeneric(pages, { amcName = null } = {}) {
       continue;
     }
     // Fund section header (no date, names a fund); may carry "Opening x".
-    if (!dateCells.length && FUND_LINE.test(first) && !hasDigit(first)) {
+    if (!dateCells.length && FUND_LINE.test(first) && !hasDigit(first) && !COLUMN_TITLE.test(first)) {
       section = ensureSection(first);
       const open = l.text.match(/opening\s*(?:balance|units)?\s*:?\s*([\d,.()-]+)\s*$/i);
       if (open && !section.opening_line_id) { section.opening_units_text = open[1]; section.opening_line_id = l.id; }

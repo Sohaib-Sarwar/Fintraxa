@@ -20,6 +20,7 @@ import { UnsupportedStatementError } from '../_shared/mf/parsers/index.js';
 import { RedactionError } from '../_shared/mf/redact.js';
 import { matchMufapFund, normName } from '../_shared/mf/fundMatch.js';
 import { Decimal } from '../_shared/mf/numbers.js';
+import { balanceCheck, balanceOnlyStatus } from '../_shared/mf/balance.js';
 
 export const LIMITS = { maxBytes: 10 * 1024 * 1024, maxPages: 40, importsPerHour: 30, leaseSeconds: 120 };
 const PATH_RE = /^([0-9a-f-]{36})\/([0-9a-f]{64})\.pdf$/;
@@ -198,7 +199,10 @@ async function runImport({ admin, asUser, user, importId, bytes, openPdf, fetchI
   const fundBySection = new Map();
   const classBySection = new Map();
   const sectionInfo = [];
-  for (const s of r.sections) {
+  // A section is a fund only when the statement gives it a transaction or a printed balance / valuation;
+  // anything else (a stray heading) must never create a fund or an alias.
+  const realSections = r.sections.filter((s) => r.events.some((e) => e.section_key === s.key) || s.opening || s.closing || s.valuation);
+  for (const s of realSections) {
     const alias = normName(s.fundNamePrinted);
     let fundId = null;
     let mapped = null;
@@ -351,7 +355,19 @@ async function runImport({ admin, asUser, user, importId, bytes, openPdf, fetchI
     if (error) throw Object.assign(new Error('auto approval failed'), { cause: error });
     approval = data;
   }
-  const { data: status } = await admin.rpc('mf_service_refresh_import', { p_import_id: importId });
+  let { data: status } = await admin.rpc('mf_service_refresh_import', { p_import_id: importId });
+
+  // ── Balance check per fund (shown by both apps); a statement with no transactions only confirms balances ──
+  const balances = balanceCheck({ sections: sectionInfo.map((x) => x.section), continuity, reconciliation: r.reconciliation, events: r.events, periodStart });
+  // Statement-level problems (lines nobody read, units that do not add up) — with no rows they have nothing to sit on.
+  const issues = [
+    ...(r.issues ?? []).filter((x) => x.severity !== 'info'),
+    ...r.reconciliation.flatMap((x) => x.issues ?? []),
+  ].map((x) => ({ code: x.code, message: x.message }));
+  if (!rows.length) {
+    status = balanceOnlyStatus(balances, { material: material.size > 0, issues });
+    await admin.from('mf_statement_imports').update({ status, stage: 'done' }).eq('id', importId);
+  }
 
   const summary = {
     amc: r.amcCode,
@@ -364,6 +380,9 @@ async function runImport({ admin, asUser, user, importId, bytes, openPdf, fetchI
     held_sections: held,
     continuity,
     unmapped_funds: sectionInfo.filter((x) => !x.mapped).map((x) => x.section.fundNamePrinted),
+    no_activity: rows.length === 0 && balances.length > 0 && balances.every((b) => b.status === 'ok'),
+    balances,
+    issues,
     amc_reported: r.amcReported,
     stats: r.stats,
   };

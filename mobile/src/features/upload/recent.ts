@@ -81,7 +81,10 @@ export function useRecentUploads() {
 
   const items = useMemo(() => {
     const fund: RecentUpload[] = (funds.data ?? []).map((f) => {
-      const [status, statusTone] = FUND_STATUS[f.status] ?? [f.status, 'muted'];
+      const none = f.summary?.events === 0 && ['approved', 'completed_with_warnings'].includes(f.status);
+      const [status, statusTone] = none
+        ? (f.status === 'approved' ? ['No transactions', 'muted'] as const : ['No transactions · check', 'warn'] as const)
+        : FUND_STATUS[f.status] ?? [f.status, 'muted'];
       return {
         id: `f:${f.id}`, kind: 'fund', at: f.created_at, title: f.mf_amcs?.name ?? f.file_label ?? 'Fund statement', code: f.mf_amcs?.code ?? null,
         count: f.summary?.auto_approved ?? f.summary?.events ?? 0, from: f.period_start, to: f.period_end, status, statusTone, importId: f.id,

@@ -19,6 +19,8 @@ import { uuid } from '../../lib/mf/hash';
 import { formatNumber } from '../../lib/formatters';
 import { TYPE_LABEL, AMC_NAME, fmtDate } from './mfLabels';
 import AmcLogo from './AmcLogo';
+import NoActivityNotice from './NoActivityNotice';
+import { noActivityView } from '../../lib/mf/noActivity';
 
 /** What the backend is doing, in plain words. Shown in order while it works. */
 const STEPS = [
@@ -111,6 +113,7 @@ export default function ImportDialog({ open, onClose }) {
   });
 
   const s = result?.summary;
+  const empty = phase === 'done' && !rowsQuery.isLoading && !!noActivityView(s, rows.length);
   const amountOf = (r) => r.gross_amount ?? r.net_amount;
   const cgtOf = (r) => (r.components ?? []).filter((c) => c.type === 'cgt').reduce((a, c) => a + Number(c.amount), 0);
 
@@ -190,9 +193,10 @@ export default function ImportDialog({ open, onClose }) {
           <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
               {s?.amc ? <AmcLogo code={s.amc} name={AMC_NAME[s.amc]} size={30} /> : null}
-              <CheckCircleRounded sx={{ color: '#16a34a' }} />
-              <Typography sx={{ fontWeight: 700, fontSize: '1rem' }}>{result?.duplicate_file ? 'Already imported' : 'Statement imported'}</Typography>
+              {!empty && <CheckCircleRounded sx={{ color: '#16a34a' }} />}
+              <Typography sx={{ fontWeight: 700, fontSize: '1rem' }}>{result?.duplicate_file ? 'Already imported' : empty ? 'Statement read' : 'Statement imported'}</Typography>
             </Box>
+            {empty ? <NoActivityNotice summary={s} rowCount={rows.length} sx={{ mt: 1 }} /> : (<>
             <Typography sx={{ fontSize: '0.74rem', color: 'text.secondary', mb: 1.5 }}>
               {s ? `${s.events} transactions read · ${rows.filter((r) => r.review_status === 'approved').length} added · ${rows.filter((r) => r.review_status === 'duplicate').length} already in your portfolio${openIds.length ? ` · ${openIds.length} waiting for you` : ''}` : ''}
             </Typography>
@@ -233,6 +237,7 @@ export default function ImportDialog({ open, onClose }) {
                 </TableBody>
               </Table>
             </Box>
+            </>)}
           </motion.div>
         )}
 
