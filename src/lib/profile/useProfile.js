@@ -5,6 +5,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../supabase';
 import { useAuthStore } from '../../store/authStore';
+import { assertNotPwned } from '../auth/pwnedPassword';
 
 export const USERNAME_RE = /^[a-z0-9][a-z0-9._]{1,22}[a-z0-9]$/;
 const EMPTY = { username: null, full_name: null, date_of_birth: null, filer_status: 'filer', zakat_exempt: false, avatar_path: null };
@@ -153,6 +154,7 @@ export function useChangePassword() {
   return useMutation({
     mutationFn: async ({ current, next }) => {
       if (!user?.email) throw Object.assign(new Error('Your account has no email to verify against'), { friendly: true });
+      await assertNotPwned(next); // before re-signing in: a leaked new password is refused without touching the session
       const { error: verifyErr } = await supabase.auth.signInWithPassword({ email: user.email, password: current });
       if (verifyErr) throw Object.assign(new Error('Your current password is not right'), { friendly: true });
       const { error } = await supabase.auth.updateUser({ password: next });
