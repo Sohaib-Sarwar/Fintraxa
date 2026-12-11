@@ -2,6 +2,7 @@ import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Image } from 'expo-image';
 import { createContext, memo, useContext, useState } from 'react';
 import { Image as PlainImage, StyleSheet, View, type ImageSourcePropType, type ImageStyle } from 'react-native';
+import { isBitmapStockLogo, stockLogoPath } from '@core/stockLogos.js';
 import { env } from '@/lib/env';
 import { muiToGlyph } from './categoryIcons';
 import { Text } from './Text';
@@ -64,18 +65,29 @@ export const BankLogo = memo(function BankLogo({ symbol, size = 40 }: { symbol: 
 });
 
 /**
- * PSX company logo. The files are TradingView's 18×18 SVGs with their own full-bleed square background,
- * made to be cropped to a circle — so the image fills the whole circle (drawing it at 70% inside a white
- * ring showed a grey square in a white circle). Disk-cached by expo-image; initials if there is none.
+ * PSX company logo. The files are full-bleed squares made to be cropped to a circle — TradingView's 18×18 SVGs, or
+ * the company's own art on white for the symbols in `OFFICIAL_STOCK_LOGOS` (WebP or SVG, `@core/stockLogos.js`) —
+ * so the image fills the whole circle. Disk-cached by expo-image; initials if there is none. A WebP inside a
+ * receipt capture is drawn with React Native's Image (see `CaptureSafe`).
  */
 export const StockLogo = memo(function StockLogo({ symbol, size = 40 }: { symbol: string; size?: number }) {
   const p = useTheme();
+  const plain = useContext(CaptureSafe);
   const [failed, setFailed] = useState(false);
-  if (failed) return <Initials text={symbol} size={size} />;
+  const path = stockLogoPath(symbol);
+  if (failed || !path) return <Initials text={symbol} size={size} />;
+  const uri = `${env.webApp}${path}`;
+  if (plain && isBitmapStockLogo(symbol)) {
+    return (
+      <View style={[styles.circle, { width: size, height: size, borderRadius: size / 2, backgroundColor: p.surface3 }]}>
+        <PlainImage source={{ uri }} style={{ width: size, height: size }} resizeMode="cover" onError={() => setFailed(true)} accessibilityIgnoresInvertColors />
+      </View>
+    );
+  }
   return (
     <View style={[styles.circle, { width: size, height: size, borderRadius: size / 2, backgroundColor: p.surface3 }]}>
       <Image
-        source={{ uri: `${env.webApp}/stock-logos/${encodeURIComponent(symbol.toUpperCase())}.svg` }}
+        source={{ uri }}
         style={{ width: size, height: size }}
         contentFit="cover"
         cachePolicy="disk"

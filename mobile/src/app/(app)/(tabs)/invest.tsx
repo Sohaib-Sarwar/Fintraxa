@@ -96,7 +96,7 @@ function InvestChart({ side, bars, items }: { side: 'funds' | 'stocks'; bars: In
   const sel = month && bars.some((b) => b.key === month) ? month : bars[bars.length - 1]?.key;
   return (
     <View style={styles.chartWrap}>
-      <ChartCard<InvestBar> barTitle={sel ? monthLabel(sel, true) : 'By month'} bars={bars} selected={sel} onSelect={setMonth} hidden={hidden}
+      <ChartCard<InvestBar> key={side} initialKind={side === 'stocks' ? 'pie' : 'bar'} barTitle={sel ? monthLabel(sel, true) : 'By month'} bars={bars} selected={sel} onSelect={setMonth} hidden={hidden}
         format={(v) => (hidden ? '••••' : `Rs ${compactNumber(v)}`)} pieTitle={side === 'funds' ? 'Your funds' : 'Your shares'}
         pieItems={items} pieCenter={side === 'funds' ? 'Mutual funds' : 'PSX shares'}
         renderTip={(b) => <ValueTip m={b} />} />

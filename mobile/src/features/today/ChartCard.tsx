@@ -1,6 +1,6 @@
 /**
  * The Home chart card, shared by Home, Mutual funds, Stocks, Wallet and Passive income (owner, 2026-11-14): a
- * title, the glass Bar | Pie switch (bar first), the bar chart (tap a bar to select, hold and slide for that
+ * title, the glass Bar | Pie switch (bar first unless `initialKind`), the bar chart (tap a bar to select, hold and slide for that
  * month's detail card) and the web-style allocation donut. Pitch black in the dark Solid style, glass in Glass.
  * `height` fixes the card's height; without it the card flexes to fill its parent (Home).
  */
@@ -20,16 +20,18 @@ export type ChartKind = 'bar' | 'pie';
 type PieTabs<T extends string> = { value: T; onChange: (v: T) => void; options: { value: T; label: string; icon?: LucideIcon }[] };
 
 export function ChartCard<B extends Bar, T extends string = string>({
-  barTitle, pieTitle = 'Allocation', bars, selected, onSelect, format, renderTip, pieItems = [], pieCenter = '', pieTabs, hidden, height, switcher,
+  barTitle, pieTitle = 'Allocation', bars, selected, onSelect, format, renderTip, pieItems = [], pieCenter = '', pieTabs, hidden, height, switcher, initialKind = 'bar',
 }: {
   barTitle: string; pieTitle?: string; bars: B[]; selected?: string | null; onSelect?: (key: string) => void; format: (v: number) => string;
   renderTip?: (b: B) => ReactNode; pieItems?: DonutItem[]; pieCenter?: string; pieTabs?: PieTabs<T>; hidden: boolean; height?: number;
   /** Replaces the Bar | Pie switch with the page's own glass switch (Wallet: Expenses | Income); bars only. */
   switcher?: PieTabs<T>;
+  /** The chart shown first (Stocks: the breakdown; owner, 2026-12-11). Read on mount: give the card a key to reset it. */
+  initialKind?: ChartKind;
 }) {
   const p = useTheme();
   const glass = useApp((s) => s.material) === 'glass';
-  const [kind, setKind] = useState<ChartKind>('bar');
+  const [kind, setKind] = useState<ChartKind>(initialKind);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const tabsH = kind === 'pie' && pieTabs ? 50 : 0;
   return (

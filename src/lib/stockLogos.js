@@ -1,0 +1,23 @@
+/**
+ * PSX logos replaced by the company's own artwork (owner, 2026-12-11; built by scripts/build-stock-logos.mjs) and
+ * their file type. Every other symbol uses TradingView's SVG in public/stock-logos. Shared by web and phone (`@core`).
+ */
+export const OFFICIAL_STOCK_LOGOS = { HBL: 'webp', MCB: 'svg', MEBL: 'webp', UBL: 'webp' };
+
+const clean = (symbol) => String(symbol ?? '').toUpperCase().replace(/XD$/, '');
+
+/** Path of a stock's own logo when it has official art, else null. */
+export function officialStockLogo(symbol) {
+  const sym = clean(symbol);
+  const ext = OFFICIAL_STOCK_LOGOS[sym];
+  return ext ? `/stock-logos/${sym}.${ext}` : null;
+}
+
+/** Path of a stock's logo file (the official art, else the TradingView SVG). */
+export function stockLogoPath(symbol) {
+  const sym = clean(symbol);
+  return sym ? officialStockLogo(sym) ?? `/stock-logos/${encodeURIComponent(sym)}.svg` : null;
+}
+
+/** True when the logo is a bitmap (WebP), not a vector. */
+export const isBitmapStockLogo = (symbol) => OFFICIAL_STOCK_LOGOS[clean(symbol)] === 'webp';
