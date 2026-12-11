@@ -8,7 +8,7 @@
 import { buildSnapshots, firstActivity, SNAPSHOT_VERSION } from './engine/build.js';
 
 const MAX_DAYS = 3 * 366;   // backfill cap per run
-const CHUNK = 500;          // rows per insert
+const SAVE_ROWS = 2000;     // holding rows per snapshot_save call (whole days, so each call is complete)
 
 /** Today in Pakistan (UTC+5, no daylight saving). */
 export const todayPkt = (now = Date.now()) => new Date(now + 5 * 3_600_000).toISOString().slice(0, 10);
@@ -81,21 +81,46 @@ export async function snapshotUser(db, userId, fromDate, today = todayPkt()) {
 
   const { days, holdings } = buildSnapshots({ ...data, from, to: today, today });
 
-  // Replace the recomputed days: a holding sold since may no longer appear.
-  let r = await db.from('holding_snapshots').delete().eq('user_id', userId).gte('snap_date', from);
-  if (r.error) throw new Error(r.error.message);
-  for (let i = 0; i < holdings.length; i += CHUNK) {
-    r = await db.from('holding_snapshots').insert(holdings.slice(i, i + CHUNK).map((h) => ({ ...h, user_id: userId })));
+  // Save the recomputed days (snapshot_save): only rows that changed are written, holdings sold since are removed.
+  // Unchanged days cost no write at all (free-plan Disk IO budget, 2026-12-11).
+  const written = { removed: 0, holdings: 0, days: 0 };
+  for (const w of saveWindows(days, holdings, from)) {
+    const r = await db.rpc('snapshot_save', {
+      p_user: userId, p_from: w.from, p_to: w.to, p_days: w.days, p_holdings: w.holdings, p_version: SNAPSHOT_VERSION,
+    });
     if (r.error) throw new Error(r.error.message);
+    for (const k of Object.keys(written)) written[k] += Number(r.data?.[k] ?? 0);
   }
-  for (let i = 0; i < days.length; i += CHUNK) {
-    r = await db.from('portfolio_snapshots').upsert(
-      days.slice(i, i + CHUNK).map((d) => ({ ...d, user_id: userId, engine_version: SNAPSHOT_VERSION, computed_at: new Date().toISOString() })),
-      { onConflict: 'user_id,snap_date' },
-    );
-    if (r.error) throw new Error(r.error.message);
+  return { userId, from, to: today, days: days.length, holdings: holdings.length, written };
+}
+
+/**
+ * Split the recomputed rows into windows of whole days, each with at most `limit` holding rows, so every
+ * snapshot_save call is small and complete for its days. Windows cover `from` onwards without gaps; the last one
+ * is open-ended (to = null), so rows dated after the run are cleared as the old `delete >= from` did.
+ */
+export function saveWindows(days, holdings, from, limit = SAVE_ROWS) {
+  const byDay = new Map();
+  for (const h of holdings) {
+    if (!byDay.has(h.snap_date)) byDay.set(h.snap_date, []);
+    byDay.get(h.snap_date).push(h);
   }
-  return { userId, from, to: today, days: days.length, holdings: holdings.length };
+  const dayBy = new Map(days.map((d) => [d.snap_date, d]));
+  const dates = [...new Set([...days.map((d) => d.snap_date), ...byDay.keys()])].filter((d) => d >= from).sort();
+  const out = [];
+  let cur = { from, to: null, days: [], holdings: [] };
+  for (const d of dates) {
+    const add = byDay.get(d) ?? [];
+    if (cur.holdings.length && cur.holdings.length + add.length > limit) {
+      cur.to = addDays(d, -1);
+      out.push(cur);
+      cur = { from: d, to: null, days: [], holdings: [] };
+    }
+    cur.holdings.push(...add);
+    if (dayBy.has(d)) cur.days.push(dayBy.get(d));
+  }
+  out.push(cur);
+  return out;
 }
 
 /** Run for everyone who needs it (cron) or for one user. Errors for one user do not stop the others. */

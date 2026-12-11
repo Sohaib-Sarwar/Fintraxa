@@ -66,3 +66,42 @@ test('snapshots run once a night, after prices (20261115120000)', async () => {
   const jobs = (await all(`select jobname, schedule from cron.job where jobname like 'portfolio-snapshot-%' order by jobname`));
   assert.deepEqual(jobs.map((j) => [j.jobname, j.schedule]), [['portfolio-snapshot-after-prices', '45 21 * * *']]);
 });
+
+test('snapshot_save writes only what changed and removes holdings sold since (20261211120000)', async () => {
+  const W = randomUUID();
+  await db.query(`insert into auth.users (id, email) values ($1, 'w@test')`, [W]);
+  const day = (d, v) => ({ snap_date: d, funds_value: v, funds_cost: 100, funds_unrealized: v - 100, stocks_value: 0, stocks_cost: 0,
+    stocks_unrealized: 0, savings: 0, net_worth: v, funds_realized_day: 0, stocks_realized_day: 0, realized_day: 0, tax_day: 0,
+    stocks_flow_day: 0, stocks_dividend_day: 0, stocks_return_day: null });
+  const hold = (d, k, v) => ({ snap_date: d, asset_type: 'mf', asset_key: k, name: k, units: 10, cost: 100, price: v / 10,
+    price_date: d, value: v, unrealized: v - 100, realized_day: 0, tax_day: 0 });
+  const save = (days, holdings, from = '2026-12-01', to = null) => db.query(
+    `select public.snapshot_save($1, $2, $3, $4::jsonb, $5::jsonb, 'v1') r`,
+    [W, from, to, JSON.stringify(days), JSON.stringify(holdings)]).then((x) => x.rows[0].r);
+  const stamp = async () => (await all(`select snap_date::text d, computed_at from public.portfolio_snapshots where user_id = $1 order by 1`, [W]));
+
+  // First run: everything is new.
+  assert.deepEqual(await save([day('2026-12-01', 110), day('2026-12-02', 120)],
+    [hold('2026-12-01', 'A', 110), hold('2026-12-02', 'A', 120), hold('2026-12-02', 'B', 50)]), { removed: 0, holdings: 3, days: 2 });
+  const before = await stamp();
+
+  // Same figures again: nothing is written, computed_at stays.
+  assert.deepEqual(await save([day('2026-12-01', 110), day('2026-12-02', 120)],
+    [hold('2026-12-01', 'A', 110), hold('2026-12-02', 'A', 120), hold('2026-12-02', 'B', 50)]), { removed: 0, holdings: 0, days: 0 });
+  assert.deepEqual(await stamp(), before);
+
+  // 2 Dec's price changed and B was sold: one holding updated, B removed, one day updated.
+  assert.deepEqual(await save([day('2026-12-01', 110), day('2026-12-02', 125)],
+    [hold('2026-12-01', 'A', 110), hold('2026-12-02', 'A', 125)]), { removed: 1, holdings: 1, days: 1 });
+  const rows = await all(`select snap_date::text d, asset_key k, value::float8 v from public.holding_snapshots where user_id = $1 order by 1, 2`, [W]);
+  assert.deepEqual(rows, [{ d: '2026-12-01', k: 'A', v: 110 }, { d: '2026-12-02', k: 'A', v: 125 }]);
+  const after = await stamp();
+  assert.equal(after[0].computed_at.getTime(), before[0].computed_at.getTime());
+
+  // A closed window touches nothing outside it.
+  assert.deepEqual(await save([], [], '2026-12-01', '2026-12-01'), { removed: 1, holdings: 0, days: 0 });
+  assert.equal((await one(`select count(*)::int n from public.holding_snapshots where user_id = $1 and snap_date = '2026-12-02'`, [W])).n, 1);
+
+  // Service role only.
+  await assert.rejects(asUser(db, W, () => db.query(`select public.snapshot_save($1, '2026-12-01', null, '[]', '[]', 'x')`, [W])), /permission denied/);
+});
