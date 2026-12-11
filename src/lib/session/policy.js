@@ -19,7 +19,12 @@
  *    for the Auto-lock time → lock (fingerprint) or sign out. Screens the app itself opens (file / photo picker,
  *    fingerprint prompt, a link) are not "leaving" for up to 10 min.
  *  - Web (desktop): idle 15 min with a 60 s warning, shared across tabs.
- *  - Both: 12 h overall since the user last authenticated (password or a fresh sign-in), then sign in again.
+ *  - Web and the phone web: 12 h overall since the user last authenticated (password or a fresh sign-in), then sign
+ *    in again. The phone app (2026-12-11, owner): no overall limit and closing is not signing out — it stays signed
+ *    in on its own device like a banking app: the session key is bound to the fingerprint (Android Keystore,
+ *    invalidated by a new enrolment), every start and every auto-lock asks for the fingerprint, sessions end on
+ *    explicit sign-out / "sign out of all devices" / password change (server revocation), and after 30 days unused
+ *    when fingerprint unlock is off.
  *  - Automatic and normal sign-outs end THIS device's session only (supabase `scope: 'local'`); "Sign out of all
  *    devices" is explicit (`scope: 'global'`). Before 2026-11-26 every sign-out was global (supabase-js default), so a
  *    phone closing or timing out signed the user out of the web app too — the reported "logged out while using it".
@@ -41,13 +46,13 @@ export const phoneIdleMs = (autoLockMinutes) => Math.max(1, Number(autoLockMinut
 
 /**
  * Where an open session stands right now.
- * @param {{ now: number, lastActive: number, idleMs: number, warnMs: number, authAt?: number | null, maxMs?: number }} p
+ * @param {{ now: number, lastActive: number, idleMs: number, warnMs: number, authAt?: number | null, maxMs?: number | null }} p   (maxMs null = no overall limit)
  * @returns {{ state: 'active'|'warn'|'idle'|'expired', msLeft: number }}
  *   warn: within `warnMs` of the idle limit (msLeft = time until it); idle: the idle limit is reached;
  *   expired: the overall limit since authentication is reached (wins over idle).
  */
 export function sessionState({ now, lastActive, idleMs, warnMs, authAt = null, maxMs = MAX_SESSION_MS }) {
-  if (authAt && now - authAt >= maxMs) return { state: 'expired', msLeft: 0 };
+  if (authAt && maxMs != null && now - authAt >= maxMs) return { state: 'expired', msLeft: 0 };
   const left = idleMs - (now - lastActive);
   if (left <= 0) return { state: 'idle', msLeft: 0 };
   if (left <= warnMs) return { state: 'warn', msLeft: left };
@@ -67,20 +72,52 @@ export function onReturn({ now, leftAt, autoLockMinutes, holdUntil = 0 }) {
 }
 
 /**
+ * Phone app (native APK): a session not opened for this long ends at the next start, and only when fingerprint
+ * unlock is off (with it on, every start already asks for the fingerprint). Like a refresh token's inactivity
+ * lifetime; banking apps keep the device signed in and gate it with biometrics instead of a sign-in.
+ */
+export const PHONE_DORMANT_MS = 30 * 24 * 60 * MINUTE;
+
+/**
  * A fresh start of the app with a stored session.
- *  - Phone app (native): starting again means it was closed (back-button exit, swiped away) → end the session
- *    (owner's rule, 2026-11-15) — except the restart that applies an update, and Android ending the app while a
- *    screen the app opened was in front (photo / file picker) within its hold.
- *  - Phone web (/m): a reload or the browser restoring the same tab (`sameTab`) is not closing the app; the session
- *    continues if it was used within the Auto-lock time. A new tab / reopened installed app is a fresh start → end.
- * @param {{ web: boolean, now: number, lastActiveAt: number, autoLockMinutes: number, holdUntil?: number, sameTab?: boolean, updating?: boolean }} p
+ *  - Phone app (native, owner 2026-12-11: "closing or locking the app is not signing out; keep the user signed in"):
+ *    the session continues — the fingerprint lock (when on) guards it, see useSession. It ends only after
+ *    `PHONE_DORMANT_MS` without use (`biometric` off), or by the user / the server (sign out, sign out everywhere,
+ *    password change). Before 2026-12-11 closing the phone app signed out.
+ *  - Phone web (/m, a browser): a reload or the browser restoring the same tab (`sameTab`) is not closing the app;
+ *    the session continues if it was used within the Auto-lock time. A new tab / reopened installed app → end.
+ *  - Both: the restart that applies an update, and Android ending the app while a screen the app opened was in
+ *    front (photo / file picker) within its hold, always continue.
+ * @param {{ web: boolean, now: number, lastActiveAt: number, autoLockMinutes: number, holdUntil?: number, sameTab?: boolean, updating?: boolean, biometric?: boolean }} p
  * @returns {'continue'|'end'}
  */
-export function onColdStart({ web, now, lastActiveAt, autoLockMinutes, holdUntil = 0, sameTab = false, updating = false }) {
+export function onColdStart({ web, now, lastActiveAt, autoLockMinutes, holdUntil = 0, sameTab = false, updating = false, biometric = false }) {
   if (updating) return 'continue';
   if (holdUntil && now <= holdUntil) return 'continue';
-  if (web && sameTab && lastActiveAt && now - lastActiveAt < phoneIdleMs(autoLockMinutes)) return 'continue';
+  if (!web) return !biometric && lastActiveAt && now - lastActiveAt >= PHONE_DORMANT_MS ? 'end' : 'continue';
+  if (sameTab && lastActiveAt && now - lastActiveAt < phoneIdleMs(autoLockMinutes)) return 'continue';
   return 'end';
+}
+
+/**
+ * The overall limit since the user last signed in, per surface: web and the phone web (a browser, possibly shared)
+ * keep NIST AAL2's 12 hours; the phone app has none — it stays signed in on its own device, guarded by the
+ * fingerprint lock and ended by the user or the server (owner, 2026-12-11).
+ * @param {{ web: boolean }} p
+ * @returns {number | null} ms, or null for no limit
+ */
+export const maxSessionMs = ({ web }) => (web ? MAX_SESSION_MS : null);
+
+/**
+ * What auto-lock does after the idle / away time: lock behind the fingerprint when it is on; with it off, the phone
+ * app stays signed in (nothing to unlock with, and closing is not signing out — owner, 2026-12-11) and the phone web
+ * signs out (a browser).
+ * @param {{ web: boolean, biometric: boolean }} p
+ * @returns {'lock'|'keep'|'signOut'}
+ */
+export function autoLockAction({ web, biometric }) {
+  if (biometric) return 'lock';
+  return web ? 'signOut' : 'keep';
 }
 
 /**

@@ -17,7 +17,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
-import { authMessage, signIn, signUp, useAuth } from '@/lib/auth';
+import { adoptFingerprintUnlock, authMessage, signIn, signUp, useAuth } from '@/lib/auth';
 import { bioLogin, bioLoginHint, canOfferBioLogin } from '@/lib/bioLogin';
 import { haptic } from '@/lib/haptics';
 import { GlassSheet } from '@/ui/GlassSheet';
@@ -153,7 +153,12 @@ export function AuthScreen({ initial = 'in' }: { initial?: Mode }) {
     setBusy(true);
     try {
       const r = await bioLogin(() => useCurtain.getState().show(wall.source));
-      if (r === 'ok') { haptic.success(); return; }
+      if (r === 'ok') {
+        haptic.success();
+        // From now on the app stays signed in and the fingerprint only unlocks it (owner, 2026-12-11).
+        adoptFingerprintUnlock().catch(() => {});
+        return;
+      }
       if (r === 'unavailable') { setBioHint(null); setBioSheet(true); return; }
       openSheet('in');
     } catch (e) {

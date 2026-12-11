@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MINUTE, MAX_SESSION_MS, PHONE_WARN_MS, WEB_IDLE_MS, WEB_WARN_MS, HOLD_MAX_MS, phoneIdleMs, sessionState, onReturn, onColdStart,
+  MINUTE, MAX_SESSION_MS, PHONE_DORMANT_MS, maxSessionMs, autoLockAction, PHONE_WARN_MS, WEB_IDLE_MS, WEB_WARN_MS, HOLD_MAX_MS, phoneIdleMs, sessionState, onReturn, onColdStart,
   authTimeFromToken, countdown, signOutNotice,
 } from '../../src/lib/session/policy.js';
 
@@ -33,6 +33,21 @@ test('the 12-hour limit since sign-in ends a session even while it is in use', (
   assert.equal(sessionState({ now: T0 + 2 * MAX_SESSION_MS, lastActive: T0 + 2 * MAX_SESSION_MS, idleMs: WEB_IDLE_MS, warnMs: WEB_WARN_MS }).state, 'active');
 });
 
+test('the phone app has no overall limit; web and the phone web keep 12 hours', () => {
+  assert.equal(maxSessionMs({ web: true }), MAX_SESSION_MS);
+  assert.equal(maxSessionMs({ web: false }), null);
+  const week = 7 * 24 * 60 * MINUTE;
+  assert.equal(sessionState({ now: T0 + week, lastActive: T0 + week, idleMs: 5 * MINUTE, warnMs: 0, authAt: T0, maxMs: maxSessionMs({ web: false }) }).state, 'active');
+  assert.equal(sessionState({ now: T0 + week, lastActive: T0 + week, idleMs: 5 * MINUTE, warnMs: 0, authAt: T0, maxMs: maxSessionMs({ web: true }) }).state, 'expired');
+});
+
+test('auto-lock: fingerprint on → lock; off → the phone app stays signed in, the phone web signs out', () => {
+  assert.equal(autoLockAction({ web: false, biometric: true }), 'lock');
+  assert.equal(autoLockAction({ web: true, biometric: true }), 'lock');
+  assert.equal(autoLockAction({ web: false, biometric: false }), 'keep');
+  assert.equal(autoLockAction({ web: true, biometric: false }), 'signOut');
+});
+
 test('returning from the background: lock only after the Auto-lock time; screens the app opened are not leaving', () => {
   assert.equal(onReturn({ now: T0 + 4 * MINUTE, leftAt: T0, autoLockMinutes: 5 }), 'keep');
   assert.equal(onReturn({ now: T0 + 5 * MINUTE, leftAt: T0, autoLockMinutes: 5 }), 'lock');
@@ -44,11 +59,17 @@ test('returning from the background: lock only after the Auto-lock time; screens
   assert.equal(onReturn({ now: T0, leftAt: null, autoLockMinutes: 0 }), 'keep');
 });
 
-test('cold start: the phone app ends the session when it was closed; the phone web keeps it on a reload', () => {
+test('cold start: the phone app stays signed in after being closed; only 30 days unused without fingerprint ends it', () => {
   const base = { now: T0 + MINUTE, lastActiveAt: T0, autoLockMinutes: 5 };
-  assert.equal(onColdStart({ ...base, web: false }), 'end');
+  assert.equal(onColdStart({ ...base, web: false }), 'continue', 'closed and reopened a minute later');
+  assert.equal(onColdStart({ ...base, web: false, now: T0 + 12 * 60 * MINUTE }), 'continue', 'next morning');
+  assert.equal(onColdStart({ ...base, web: false, now: T0 + PHONE_DORMANT_MS - 1 }), 'continue');
+  assert.equal(onColdStart({ ...base, web: false, now: T0 + PHONE_DORMANT_MS }), 'end', '30 days unused, no fingerprint');
+  assert.equal(onColdStart({ ...base, web: false, now: T0 + 3 * PHONE_DORMANT_MS, biometric: true }), 'continue', 'the fingerprint guards it');
+  assert.equal(onColdStart({ ...base, web: false, lastActiveAt: 0, now: T0 + 3 * PHONE_DORMANT_MS }), 'continue', 'no record of last use');
   assert.equal(onColdStart({ ...base, web: false, updating: true }), 'continue');
   assert.equal(onColdStart({ ...base, web: false, holdUntil: T0 + HOLD_MAX_MS }), 'continue', 'Android ended the app behind the photo picker');
+  assert.equal(onColdStart({ ...base, web: true, sameTab: false, biometric: true }), 'end', 'the phone web is unchanged');
   assert.equal(onColdStart({ ...base, web: true, sameTab: true }), 'continue', 'reload / restored tab');
   assert.equal(onColdStart({ ...base, web: true, sameTab: false }), 'end', 'new tab or reopened app');
   assert.equal(onColdStart({ ...base, now: T0 + 6 * MINUTE, web: true, sameTab: true }), 'end', 'idle longer than Auto-lock');

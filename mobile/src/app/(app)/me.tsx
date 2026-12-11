@@ -359,7 +359,11 @@ export default function Me() {
       {sheet === 'lock' ? (
         <GlassSheet blurTarget={target} smoky title="Auto-lock" onClose={() => setSheet(null)} maxHeight={0.7}>
           <Text style={[styles.small, { paddingHorizontal: space.xs, marginBottom: space.sm, lineHeight: 18 }]}>
-            {app.biometricEnabled ? 'Locks' : 'Signs you out'} after this long away from the app or without a touch (at least a minute while it is open), with a 30-second warning first. Sessions also end 12 hours after you sign in.
+            {Platform.OS === 'web'
+              ? `${app.biometricEnabled ? 'Locks' : 'Signs you out'} after this long away from the app or without a touch (at least a minute while it is open). Sessions also end 12 hours after you sign in.`
+              : app.biometricEnabled
+                ? 'Locks after this long away from the app or without a touch (at least a minute while it is open). Your fingerprint opens it again. You stay signed in until you sign out.'
+                : 'Turn on fingerprint unlock to lock the app after this long away or without a touch. You stay signed in until you sign out.'}
           </Text>
           {LOCK_OPTIONS.map((o, i) => (
             <Pressable key={o.v} onPress={() => { app.set({ autoLockMinutes: o.v }); savePrefs.mutate({ auto_lock_minutes: o.v }); setSheet(null); }} accessibilityRole="radio"

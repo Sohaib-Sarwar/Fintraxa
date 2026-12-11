@@ -4,14 +4,15 @@
  * Links in emails (confirm, reset) open the web app, which already handles them — no extra Supabase
  * redirect setting is needed for the phone.
  */
-import type { Session, User } from '@supabase/supabase-js';
+import { isAuthRetryableFetchError, type Session, type User } from '@supabase/supabase-js';
+import { Platform } from 'react-native';
 import { create } from 'zustand';
-import { signOutNotice } from '@core/session/policy.js';
+import { autoLockAction, signOutNotice } from '@core/session/policy.js';
 import { env } from './env';
 import { claimCache, forgetCache } from './queryClient';
 import { useApp } from './store';
-import { supabase, wipeStoredSession } from './supabase';
-import { closeVault, disableBiometricKey } from './vault';
+import { encryptedStorage, setSignedInProbe, supabase, wipeStoredSession } from './supabase';
+import { closeVault, disableBiometricKey, enableBiometricKey } from './vault';
 
 type AuthState = {
   ready: boolean;
@@ -37,10 +38,40 @@ export const useAuth = create<AuthState>((set) => ({
   setLocked: (locked) => set({ locked }),
 }));
 
+setSignedInProbe(() => !!useAuth.getState().session);
+
 let subscribed = false;
 /** True while this app is signing out on purpose — any other SIGNED_OUT means the server ended the session. */
 let signingOut = false;
-/** Called once the vault is open: reads the stored session and follows changes. */
+
+/** supabase-js's own storage key for the session (sb-<ref>-auth-token). */
+const storageKey = () => (supabase.auth as unknown as { storageKey: string }).storageKey;
+
+/**
+ * The stored session exactly as saved, without asking the server — enough to paint the signed-in app from the
+ * encrypted cache at once (owner, 2026-12-11: "the balance and other screens instantly"). Never used as a bearer
+ * token: every request takes its token from `supabase.auth.getSession()`, which refreshes first when needed.
+ */
+async function storedSession(): Promise<Session | null> {
+  try {
+    const raw = await encryptedStorage.getItem(storageKey());
+    const s = raw ? (JSON.parse(raw) as Session & { currentSession?: Session }) : null;
+    const sess = s?.currentSession ?? s;
+    return sess?.refresh_token && sess.user?.id ? sess : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Called once the vault is open: publishes the stored session at once, then confirms it with the server (a token
+ * refresh when the access token has expired — about an hour) and follows changes.
+ *  - Refreshed → the fresh session replaces it.
+ *  - The server refused the refresh token (signed out everywhere, password changed, session removed) → supabase-js
+ *    removes it and emits SIGNED_OUT → sign-in screen with the reason.
+ *  - No connection → the stored session stays published (the cache paints, writes wait); supabase-js keeps it and
+ *    its auto-refresh retries once the phone is online again. Before 2026-12-11 an offline start showed sign-in.
+ */
 export async function startAuth() {
   if (!subscribed) {
     subscribed = true;
@@ -48,10 +79,18 @@ export async function startAuth() {
       // The refresh token was revoked or expired on the server (signed out of all devices elsewhere, password
       // changed, session removed): say so on the sign-in screen instead of dropping the user there silently.
       if (event === 'SIGNED_OUT' && !signingOut && useAuth.getState().session) useAuth.setState({ notice: signOutNotice('revoked') });
+      // INITIAL_SESSION is startAuth's own read below; publishing its interim null would flash the sign-in screen.
+      if (event === 'INITIAL_SESSION') return;
       publish(session).catch(() => {});
     });
   }
-  const { data } = await supabase.auth.getSession();
+  const stored = useAuth.getState().session ? null : await storedSession();
+  if (stored) await publish(stored);
+  const { data, error } = await supabase.auth.getSession();
+  if (!data.session && error && isAuthRetryableFetchError(error) && (stored || useAuth.getState().session)) {
+    if (!useAuth.getState().ready) useAuth.setState({ ready: true });
+    return; // offline: keep what is shown; auto-refresh brings the session back to life
+  }
   await publish(data.session);
 }
 
@@ -150,8 +189,8 @@ export async function signOutEverywhere() {
 }
 
 /**
- * End the session for a reason the user didn't choose (the 12-hour limit). Silent (owner, 2026-12-01: no "Signed out
- * for your security" notification on the phone): the sign-in screen simply opens.
+ * End the session for a reason the user didn't choose (the phone web's 12-hour limit; the phone app has none).
+ * Silent (owner, 2026-12-01: no "Signed out for your security" notification on the phone): the sign-in screen opens.
  */
 export async function endSession() {
   if (!useAuth.getState().session) return;
@@ -159,14 +198,32 @@ export async function endSession() {
 }
 
 /**
- * Auto-lock (owner, 2026-11-15): with fingerprint unlock on, lock (fingerprint to come back); with it off there is
- * nothing to unlock with, so sign out (the sign-in landing; the APK's fingerprint sign-in still makes that quick).
- * Idle, away and closing alike, with no notice (owner, 2026-12-01).
+ * Auto-lock (idle or away for the Auto-lock time), policy `autoLockAction`: with fingerprint unlock on, lock (the
+ * fingerprint releases the session key again — no sign-in, no network); with it off, the phone app stays signed in
+ * (owner, 2026-12-11: "locking the app is not signing out") and the phone web signs out. No notice (2026-12-01).
  */
 export async function autoLock() {
   if (!useAuth.getState().session || useAuth.getState().locked) return;
-  if (useApp.getState().biometricEnabled) { lockNow(); return; }
-  await signOut();
+  const action = autoLockAction({ web: Platform.OS === 'web', biometric: useApp.getState().biometricEnabled });
+  if (action === 'lock') lockNow();
+  else if (action === 'signOut') await signOut();
+}
+
+/**
+ * After a fingerprint sign-in (the sign-in page) with fingerprint unlock still off: turn it on, so from now on the
+ * app stays signed in and the fingerprint only unlocks it (owner, 2026-12-11). One system prompt (the Keystore
+ * stores the session key behind the fingerprint). Not on the web build; a refusal leaves things as they were.
+ */
+export async function adoptFingerprintUnlock(): Promise<boolean> {
+  const app = useApp.getState();
+  const uid = (await supabase.auth.getSession()).data.session?.user.id;
+  if (Platform.OS === 'web' || app.biometricEnabled || !uid) return false;
+  const ok = await enableBiometricKey().catch(() => false);
+  if (ok) {
+    app.set({ biometricEnabled: true, biometricUser: uid });
+    app.markBiometricAsked(uid);
+  }
+  return ok;
 }
 
 export function lockNow() {

@@ -3,20 +3,22 @@
  *   prefs hydrated → (fingerprint on? system prompt : silent) → vault open → session read → ready.
  *
  * While signed in:
- *  - Idle in the app for the Auto-lock time (min 1 min, default 5) → lock (fingerprint) or sign out (no notice, owner 2026-12-01),
- *    with no countdown window (owner, 2026-11-28: the "Still there?" timer was removed). Any touch, key or scroll
- *    counts (lib/activity.ts) — also inside Modal windows and, on the web build, anywhere in the document.
- *  - Away in the background for the Auto-lock time (0 = at once) → lock / sign out on return. Screens the app opened
+ *  - Idle in the app for the Auto-lock time (min 1 min, default 5) → lock behind the fingerprint; without fingerprint
+ *    unlock the phone app stays signed in and the phone web signs out (policy `autoLockAction`). No countdown window
+ *    (owner, 2026-11-28). Any touch, key or scroll counts (lib/activity.ts) — also inside Modal windows and, on the
+ *    web build, anywhere in the document.
+ *  - Away in the background for the Auto-lock time (0 = at once) → the same on return. Screens the app opened
  *    itself (file / photo picker, fingerprint prompt, a link) are not "away" for up to 10 min (holdSession).
- *  - 12 hours since the user last signed in → sign in again (the token's own sign-in time).
- * Starting the app: the phone app was closed → session ends (owner, 2026-11-15) — except an update restart and
- * Android ending the app behind a picker it opened; the phone web keeps the session on a reload of the same tab
- * used within the Auto-lock time (a browser reload or tab restore is not closing the app).
+ *  - Phone web only: 12 hours since the user last signed in → sign in again (the token's own sign-in time). The
+ *    phone app has no overall limit (owner, 2026-12-11).
+ * Starting the app (owner, 2026-12-11: "closing or locking the app is not signing out"): the phone app keeps the
+ * session — fingerprint lock first when it is on — and ends it only after 30 days unused without fingerprint unlock;
+ * the phone web keeps it on a reload of the same tab used within the Auto-lock time.
  * Every automatic sign-out ends THIS device's session only (lib/auth.ts signOut, scope 'local').
  */
 import { useEffect, useRef } from 'react';
 import { AppState, Platform } from 'react-native';
-import { authTimeFromToken, onColdStart, onReturn, phoneIdleMs, sessionState } from '@core/session/policy.js';
+import { authTimeFromToken, maxSessionMs, onColdStart, onReturn, phoneIdleMs, sessionState } from '@core/session/policy.js';
 import { holdUntil, lastActiveAt, markActive } from '@/lib/activity';
 import { autoLock, endSession, startAuth, useAuth } from '@/lib/auth';
 import { restartedForUpdate } from '@/lib/otaUpdates';
@@ -77,7 +79,7 @@ function checkSession() {
   // No warning window (warnMs 0): the session locks / ends when the idle limit is reached.
   const st = sessionState({
     now, lastActive: lastActiveAt(), idleMs: phoneIdleMs(autoLockMinutes), warnMs: 0,
-    authAt: authTimeFromToken(session.access_token),
+    authAt: authTimeFromToken(session.access_token), maxMs: maxSessionMs({ web: isWeb }),
   });
   if (st.state === 'expired') { endSession().catch(() => {}); return; }
   if (st.state === 'idle') autoLock().catch(() => {});
@@ -97,22 +99,22 @@ export function useSession(): Boot {
     started.current = true;
     const { biometricEnabled, lastActiveAt: lastUse, autoLockMinutes, holdUntil: held } = useApp.getState();
     const sameTab = webSameTab();
-    const decide = (updating: boolean) => onColdStart({ web: isWeb, now: Date.now(), lastActiveAt: lastUse, autoLockMinutes, holdUntil: held, sameTab, updating });
+    const decide = (updating: boolean) => onColdStart({
+      web: isWeb, now: Date.now(), lastActiveAt: lastUse, autoLockMinutes, holdUntil: held, sameTab, updating, biometric: biometricEnabled,
+    });
     useApp.getState().set({ holdUntil: 0 });
     if (biometricEnabled) {
-      // A fresh start asks for the fingerprint — unless it is the same browser tab reloading, used moments ago (web
-      // only: on the phone the session key itself is released only by the fingerprint).
+      // A fresh start asks for the fingerprint — the phone app always (it stays signed in; the fingerprint releases
+      // the session key, owner 2026-12-11), the phone web unless it is the same tab reloading, used moments ago.
       if (!isWeb || decide(false) === 'end') { useAuth.setState({ locked: true }); return; }
       openVault({ biometric: false }).then(() => startAuth()).catch(() => useAuth.setState({ ready: true }));
       return;
     }
-    // A fresh start of the phone app means it was closed — back-button exit, swiped from recents, or ended by
-    // Android — and closing signs out (owner, 2026-11-15). Signed out BEFORE the stored session is published, so
-    // Home never starts loading behind the splash. Not a close: the update restart, Android ending the app behind a
-    // picker it opened, and (web) reloading the same tab.
-    // The decision needs no vault, so it is made first. Ending: stored sessions are taken out as they are read
-    // (supabase-js starts signed out, no token refresh, no network) and revoked on the server in the background —
-    // the login page no longer waits for two round trips (owner, 2026-11-28).
+    // Phone app without fingerprint unlock: closing is not signing out (owner, 2026-12-11) — the session continues,
+    // read straight from the encrypted store with no network on the way (startAuth publishes it at once). It ends
+    // here only after 30 days unused (policy PHONE_DORMANT_MS). Phone web: a fresh tab ends it (a browser).
+    // Ending: stored sessions are taken out as they are read (supabase-js starts signed out, no token refresh, no
+    // network) and revoked on the server in the background, so the sign-in page never waits (owner, 2026-11-28).
     restartedForUpdate().then(async (updating) => {
       const end = decide(updating) === 'end';
       if (end) startDiscarding();

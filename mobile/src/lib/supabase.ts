@@ -62,6 +62,28 @@ export const encryptedStorage: SupportedStorage = {
   },
 };
 
+/**
+ * True while the app shows a signed-in user (set by lib/auth.ts). The app now paints from the stored session before
+ * the server has confirmed it (2026-12-11); if the token refresh fails while the database is reachable, supabase-js
+ * would send data requests with only the publishable key, RLS would answer with empty lists, and those would replace
+ * the user's cached figures. `guardedFetch` refuses such a request as a network error instead: the cache stays and
+ * the query retries once the session is back.
+ */
+let signedInShown: () => boolean = () => false;
+export function setSignedInProbe(fn: () => boolean) { signedInShown = fn; }
+
+const DATA_PATH = /\/(rest|functions|storage)\/v1\//;
+export function guardedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  if (DATA_PATH.test(url) && signedInShown()) {
+    const auth = new Headers(init?.headers).get('Authorization');
+    if (!auth || auth === `Bearer ${env.supabaseKey}`) {
+      return Promise.reject(new TypeError('Network request failed (session not confirmed yet)'));
+    }
+  }
+  return fetch(input, init);
+}
+
 export const supabase = createClient(env.supabaseUrl, env.supabaseKey, {
   auth: {
     storage: encryptedStorage,
@@ -69,6 +91,7 @@ export const supabase = createClient(env.supabaseUrl, env.supabaseKey, {
     persistSession: true,
     detectSessionInUrl: false,
   },
+  global: { fetch: guardedFetch },
 });
 
 /** Remove every stored session copy (sign-out, account switch, invalidated fingerprint). */
