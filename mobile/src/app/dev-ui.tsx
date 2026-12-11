@@ -2,11 +2,12 @@
  * Component gallery (plan M1-T2): every UI building block with SAMPLE figures (not anyone's data), for
  * checking dark/light, font scaling and TalkBack labels. Development builds only — release builds redirect.
  * Open: fintraxa://dev-ui, or /dev-ui on the web dev server. `?light` forces the light palette.
- * `?receipt=stock|dividend|bank|fund|expense` shows a sample receipt screen (with its working Download).
+ * `?receipt=buy|sell|dividend|fund|redeem|bank|expense` shows a sample receipt screen (with its working Download);
+ * add `&saved=1` for the image Download saves (the branded twin).
  * `?perf=mm|equity|own` shows the fund-performance pill and its sheet, from made-up NAVs through the real engine.
  */
 import { Redirect, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { AlertTriangle, Landmark } from '@/ui/icons';
 import { pressKey } from '@/lib/amount';
@@ -18,7 +19,9 @@ import { Delta, HeroFigure, Money, StatRow } from '@/ui/Figures';
 import { Keypad } from '@/ui/Keypad';
 import { ListRow } from '@/ui/ListRow';
 import { AmcLogo, BankLogo, CategoryIcon, StockLogo } from '@/ui/Logos';
-import { ReceiptScreen, type ReceiptProps } from '@/ui/Receipt';
+import { LOGO_SIZE, ReceiptCard, ReceiptLogo, ReceiptScreen, type ReceiptProps } from '@/ui/Receipt';
+import { dividendSections, fundSections, tradeSections, type Fmt } from '@/features/receipts/sections';
+import { useReceiptFmt } from '@/features/receipts/useReceiptFmt';
 import { fundPerformance } from '@/data/engines';
 import { FundPerformancePill, FundPerformanceSheet } from '@/features/invest/FundPerformance';
 import { BlackGlass } from '@/ui/BlackGlass';
@@ -36,32 +39,45 @@ const SAMPLE: Point[] = Array.from({ length: 90 }, (_, i) => ({
   cost: 1_080_000 + Math.floor(i / 30) * 20_000,
 }));
 
-// Sample receipts (made-up figures) for checking the slip and its download on each kind of logo.
-const SAMPLE_RECEIPTS: Record<string, ReceiptProps> = {
-  stock: {
-    icon: <StockLogo symbol="HBL" size={48} />, title: 'HBL', subtitle: 'Habib Bank Limited', amount: '−Rs 25,312.50', status: 'Buy',
-    rows: [{ label: 'Trade date', value: '14 Nov 2026' }, { label: 'Settlement date', value: '18 Nov 2026' }, { label: 'Shares × price', value: '100 × Rs 252.50' },
-      { label: 'Trade value', value: 'Rs 25,250.00' }, { label: 'Charges', value: '+Rs 62.50' }, { label: 'Net paid', value: 'Rs 25,312.50', strong: true }, { label: 'Broker', value: 'AKD Securities' }],
-  },
-  dividend: {
-    icon: <StockLogo symbol="MEBL" size={48} />, title: 'MEBL', subtitle: 'Meezan Bank Limited', amount: '+Rs 1,190.00', positive: true, status: 'Interim dividend',
-    rows: [{ label: 'Payment date', value: '2 Oct 2026' }, { label: 'Shares × per share', value: '200 × Rs 7' }, { label: 'Gross dividend', value: 'Rs 1,400.00' },
-      { label: 'Tax withheld (15%)', value: '−Rs 210.00' }, { label: 'Net received', value: 'Rs 1,190.00', strong: true }, { label: 'Warrant no.', value: '000123' }],
-  },
-  bank: {
-    icon: <BankLogo symbol="UBL" size={48} />, title: 'Savings account', subtitle: 'UBL Ameen', amount: '+Rs 4,250.00', positive: true, status: 'Savings profit',
-    rows: [{ label: 'Date', value: '1 Nov 2026' }, { label: 'Category', value: 'Profit on savings' }, { label: 'Gross profit', value: 'Rs 5,000.00' },
-      { label: 'Tax withheld (15%)', value: '−Rs 750.00' }, { label: 'Net credited', value: 'Rs 4,250.00', strong: true }],
-  },
-  fund: {
-    icon: <AmcLogo code="meezan" name="Al Meezan Investments" size={48} />, title: 'Meezan Cash Fund', subtitle: 'Al Meezan Investments', amount: 'Rs 50,000.00', status: 'Purchase',
-    rows: [{ label: 'Date', value: '10 Nov 2026' }, { label: 'Units × NAV', value: '943.1234 × Rs 53.0158' }, { label: 'Amount', value: 'Rs 50,000.00', strong: true }],
-  },
-  expense: {
-    icon: <CategoryIcon icon="Restaurant" size={48} tone="glass" />, title: 'Food & Dining', amount: '−Rs 1,850.00', status: 'Expense',
-    rows: [{ label: 'Date', value: '27 Nov 2026' }, { label: 'Note', value: 'Dinner' }],
-  },
-};
+// Sample receipts (made-up figures, never anyone's data) built by the real section builders, for checking the
+// receipt and its download on each kind of logo. `&saved=1` shows the branded twin that Download saves.
+function sampleReceipt(kind: string, f: Fmt): ReceiptProps {
+  const logo = (node: ReactNode) => <ReceiptLogo>{node}</ReceiptLogo>;
+  switch (kind) {
+    case 'sell': {
+      const t = tradeSections({ type: 'sell', quantity: 500, price: '412.35', fee: '612.30', date: '2026-11-14' }, f);
+      return { icon: logo(<StockLogo symbol="MCB" size={LOGO_SIZE} shape="square" />), title: 'MCB', subtitle: 'MCB Bank Limited', amount: `+${f.money(t.net.toFixed(2), 2)}`, positive: true, status: 'Sell', sections: t.sections };
+    }
+    case 'dividend':
+      return { icon: logo(<StockLogo symbol="MEBL" size={LOGO_SIZE} shape="square" />), title: 'MEBL', subtitle: 'Meezan Bank Limited', amount: '+Rs 1,190.00', positive: true, status: 'Interim dividend',
+        sections: dividendSections({ shares: '200', dps: '7', gross: '1400', tax: '210', zakat: '0', net: '1190', paymentDate: '2026-10-02', warrantNo: '000123', account: '1234-56789' }, f) };
+    case 'fund':
+      return { icon: logo(<AmcLogo code="meezan" name="Al Meezan Investments" size={LOGO_SIZE} shape="square" />), title: 'Meezan Cash Fund', subtitle: 'Al Meezan Investments', amount: 'Rs 50,000.00', status: 'Purchase',
+        sections: fundSections({ units: '943.1234', nav: '53.0158', gross: '50000', net: '50000', date: '2026-11-10' }, f) };
+    case 'redeem':
+      return { icon: logo(<AmcLogo code="ubl" name="UBL Funds" size={LOGO_SIZE} shape="square" />), title: 'Al-Ameen Islamic Cash Fund', subtitle: 'UBL Fund Managers', amount: 'Rs 99,262.40', status: 'Redemption',
+        sections: fundSections({ units: '-1250.5', nav: '80.1234', gross: '100194.31', net: '99262.40', cgt: '931.91', date: '2026-11-21' }, f) };
+    case 'bank':
+      return { icon: logo(<BankLogo symbol="UBL" size={LOGO_SIZE} shape="square" />), title: 'Savings account', subtitle: 'UBL Ameen', amount: '+Rs 4,250.00', positive: true, status: 'Savings profit',
+        sections: [{ rows: [{ label: 'Date', value: '1 Nov 2026' }, { label: 'Gross profit', value: 'Rs 5,000.00' }, { label: 'Tax withheld (15%)', value: '−Rs 750.00' },
+          { label: 'Net credited', value: 'Rs 4,250.00', strong: true }] }] };
+    case 'expense':
+      return { icon: logo(<CategoryIcon icon="Restaurant" size={LOGO_SIZE} tone="glass" shape="square" />), title: 'Food & Dining', amount: '−Rs 1,850.00', negative: true, status: 'Expense',
+        sections: [{ rows: [{ label: 'Date', value: '27 Nov 2026' }, { label: 'Note', value: 'Dinner with friends' }] }] };
+    default: {
+      const t = tradeSections({ type: 'buy', quantity: 100, price: '252.5', fee: '62.45', date: '2026-11-14' }, f);
+      return { icon: logo(<StockLogo symbol="HBL" size={LOGO_SIZE} shape="square" />), title: 'HBL', subtitle: 'Habib Bank Limited', amount: `−${f.money(t.net.toFixed(2), 2)}`, status: 'Buy', sections: t.sections };
+    }
+  }
+}
+
+function ReceiptSample({ kind, saved }: { kind: string; saved: boolean }) {
+  const f = useReceiptFmt();
+  const p = useTheme();
+  const r = sampleReceipt(kind, f);
+  if (!saved) return <ReceiptScreen receipt={r} file={`sample-${kind}.png`} />;
+  return <View style={{ flex: 1, backgroundColor: p.bg, padding: space.md }}><ReceiptCard {...r} brand /></View>;
+}
 
 // Fund performance samples (made-up NAVs; MUFAP figures made up to show the comparison).
 const PERF_SAMPLES = {
@@ -106,14 +122,14 @@ function PerfSample({ kind }: { kind: keyof typeof PERF_SAMPLES }) {
 
 export default function DevUi() {
   const p = useTheme();
-  const { light, receipt, perf } = useLocalSearchParams<{ light?: string; receipt?: string; perf?: string }>();
+  const { light, receipt, perf, saved } = useLocalSearchParams<{ light?: string; receipt?: string; perf?: string; saved?: string }>();
   const [seg, setSeg] = useState<'overview' | 'funds' | 'stocks'>('overview');
   const [amount, setAmount] = useState('1250');
   const [scrub, setScrub] = useState<Point | null>(null);
   useEffect(() => { if (light !== undefined) useApp.getState().set({ themePref: 'light' }); }, [light]);
   if (!__DEV__) return <Redirect href="/" />;
   if (perf) return <PerfSample kind={perf as keyof typeof PERF_SAMPLES} />;
-  if (receipt) return <ReceiptScreen classic={['stock', 'dividend', 'fund'].includes(receipt)} receipt={SAMPLE_RECEIPTS[receipt] ?? SAMPLE_RECEIPTS.stock} file={`sample-${receipt}.png`} />;
+  if (receipt) return <ReceiptSample kind={receipt} saved={saved !== undefined} />;
   const last = SAMPLE[SAMPLE.length - 1];
 
   return (

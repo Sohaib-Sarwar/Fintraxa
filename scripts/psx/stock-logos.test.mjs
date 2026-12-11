@@ -10,9 +10,9 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const PUB = join(ROOT, 'public');
 
 test('stock logo paths: official art first, TradingView SVG otherwise', () => {
-  assert.equal(stockLogoPath('ubl'), '/stock-logos/UBL.webp');
-  assert.equal(stockLogoPath('HBLXD'), '/stock-logos/HBL.webp');
-  assert.equal(stockLogoPath('MCB'), '/stock-logos/MCB.svg');
+  assert.equal(stockLogoPath('ubl'), '/stock-logos/UBL.webp?v=2');
+  assert.equal(stockLogoPath('HBLXD'), '/stock-logos/HBL.webp?v=2');
+  assert.equal(stockLogoPath('MCB'), '/stock-logos/MCB.svg?v=2');
   assert.equal(stockLogoPath('OGDC'), '/stock-logos/OGDC.svg');
   assert.equal(stockLogoPath(''), null);
   assert.equal(officialStockLogo('OGDC'), null);
