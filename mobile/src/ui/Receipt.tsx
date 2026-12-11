@@ -38,11 +38,13 @@ const MARK = require('../../assets/mark.png');
 /** The card's face: solid, so a logo's squircle frame (matte) and the download twin match it exactly. */
 export const RECEIPT_BG = '#0D0D0F';
 /** An expense's amount (owner, 2026-12-05: "expense in dark red"). */
-export const EXPENSE_RED = '#E5484D';
+export const EXPENSE_RED = '#D32F2F';   // the app's dark red, same as the web receipt
 export const LOGO_SIZE = 56;
 
 export type ReceiptProps = {
   icon: ReactNode; title: string; subtitle?: string; amount: string; positive?: boolean; negative?: boolean; status?: string;
+  /** A chip beside the status pill: a small logo and a short name (a trade's broker — owner, 2026-12-11). */
+  tag?: { icon: ReactNode; text: string };
   /** Groups of rows; `rows` is one group. */
   sections?: ReceiptSection[]; rows?: ReceiptRow[];
 };
@@ -55,7 +57,7 @@ export function ReceiptLogo({ children, size = LOGO_SIZE }: { children: ReactNod
 const isNote = (r: ReceiptRow) => /^notes?$/i.test(r.label);
 const filled = (r: ReceiptRow) => r.value !== '' && r.value !== null && r.value !== undefined;
 
-export function ReceiptCard({ icon, title, subtitle, amount, positive, negative, status, sections, rows, brand = false }: ReceiptProps & {
+export function ReceiptCard({ icon, title, subtitle, amount, positive, negative, status, tag, sections, rows, brand = false }: ReceiptProps & {
   /** The Fintraxa mark at the foot (the downloaded image only). */
   brand?: boolean;
 }) {
@@ -95,7 +97,12 @@ export function ReceiptCard({ icon, title, subtitle, amount, positive, negative,
           <Text style={styles.title} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}>{title}</Text>
           {subtitle ? <Text style={styles.subtitle} numberOfLines={2}>{subtitle}</Text> : null}
           <Text style={[styles.amount, { color: positive ? dark.pos : negative ? EXPENSE_RED : GLASS_INK }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{amount}</Text>
-          {status ? <View style={styles.status}><Text style={styles.statusText} numberOfLines={1}>{status}</Text></View> : null}
+          {status || tag ? (
+            <View style={styles.pills}>
+              {status ? <View style={styles.status}><Text style={styles.statusText} numberOfLines={1}>{status}</Text></View> : null}
+              {tag ? <View style={[styles.status, styles.tag]}>{tag.icon}<Text style={styles.statusText} numberOfLines={1}>{tag.text}</Text></View> : null}
+            </View>
+          ) : null}
         </View>
 
         <View style={styles.tear}>{Array.from({ length: 30 }, (_, i) => <View key={i} style={styles.dash} />)}</View>
@@ -231,7 +238,9 @@ const styles = StyleSheet.create({
   title: { color: GLASS_INK, fontFamily: font.bold, fontSize: 17, lineHeight: 22, textAlign: 'center', marginTop: space.sm, maxWidth: '100%' },
   subtitle: { color: GLASS_INK2, fontFamily: font.regular, fontSize: 12.5, lineHeight: 16, textAlign: 'center', maxWidth: '92%' },
   amount: { fontFamily: font.numHeavy, fontSize: 34, lineHeight: 41, letterSpacing: -0.8, marginTop: space.sm, maxWidth: '100%' },
-  status: { maxWidth: '100%', marginTop: 2, paddingHorizontal: 11, paddingVertical: 4, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.08)' },
+  pills: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 2, maxWidth: '100%' },
+  tag: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 4, flexShrink: 1 },
+  status: { maxWidth: '100%', paddingHorizontal: 11, paddingVertical: 4, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.08)' },
   statusText: { color: GLASS_INK2, fontFamily: font.semibold, fontSize: 11.5 },
   tear: { flexDirection: 'row', justifyContent: 'space-between', marginTop: space.lg, marginBottom: space.sm, overflow: 'hidden' },
   dash: { width: 6, height: 1.5, borderRadius: 1, backgroundColor: 'rgba(255,255,255,0.16)' },

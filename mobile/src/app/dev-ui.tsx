@@ -3,7 +3,7 @@
  * checking dark/light, font scaling and TalkBack labels. Development builds only — release builds redirect.
  * Open: fintraxa://dev-ui, or /dev-ui on the web dev server. `?light` forces the light palette.
  * `?receipt=buy|sell|dividend|fund|redeem|bank|expense` shows a sample receipt screen (with its working Download);
- * add `&saved=1` for the image Download saves (the branded twin).
+ * add `&saved=1` for the image Download saves (the branded twin); trade samples show their broker chip.
  * `?perf=mm|equity|own` shows the fund-performance pill and its sheet, from made-up NAVs through the real engine.
  */
 import { Redirect, useLocalSearchParams } from 'expo-router';
@@ -18,7 +18,7 @@ import { EmptyState, Skeleton } from '@/ui/feedback';
 import { Delta, HeroFigure, Money, StatRow } from '@/ui/Figures';
 import { Keypad } from '@/ui/Keypad';
 import { ListRow } from '@/ui/ListRow';
-import { AmcLogo, BankLogo, CategoryIcon, StockLogo } from '@/ui/Logos';
+import { AmcLogo, BankLogo, BrokerLogo, brokerShort, CategoryIcon, StockLogo } from '@/ui/Logos';
 import { LOGO_SIZE, ReceiptCard, ReceiptLogo, ReceiptScreen, type ReceiptProps } from '@/ui/Receipt';
 import { dividendSections, fundSections, tradeSections, type Fmt } from '@/features/receipts/sections';
 import { useReceiptFmt } from '@/features/receipts/useReceiptFmt';
@@ -46,7 +46,7 @@ function sampleReceipt(kind: string, f: Fmt): ReceiptProps {
   switch (kind) {
     case 'sell': {
       const t = tradeSections({ type: 'sell', quantity: 500, price: '412.35', fee: '612.30', date: '2026-11-14' }, f);
-      return { icon: logo(<StockLogo symbol="MCB" size={LOGO_SIZE} shape="square" />), title: 'MCB', subtitle: 'MCB Bank Limited', amount: `+${f.money(t.net.toFixed(2), 2)}`, positive: true, status: 'Sell', sections: t.sections };
+      return { icon: logo(<StockLogo symbol="MCB" size={LOGO_SIZE} shape="square" />), title: 'MCB', subtitle: 'MCB Bank Limited', amount: `+${f.money(t.net.toFixed(2), 2)}`, positive: true, sections: t.sections };
     }
     case 'dividend':
       return { icon: logo(<StockLogo symbol="MEBL" size={LOGO_SIZE} shape="square" />), title: 'MEBL', subtitle: 'Meezan Bank Limited', amount: '+Rs 1,190.00', positive: true, status: 'Interim dividend',
@@ -66,15 +66,19 @@ function sampleReceipt(kind: string, f: Fmt): ReceiptProps {
         sections: [{ rows: [{ label: 'Date', value: '27 Nov 2026' }, { label: 'Note', value: 'Dinner with friends' }] }] };
     default: {
       const t = tradeSections({ type: 'buy', quantity: 100, price: '252.5', fee: '62.45', date: '2026-11-14' }, f);
-      return { icon: logo(<StockLogo symbol="HBL" size={LOGO_SIZE} shape="square" />), title: 'HBL', subtitle: 'Habib Bank Limited', amount: `−${f.money(t.net.toFixed(2), 2)}`, status: 'Buy', sections: t.sections };
+      return { icon: logo(<StockLogo symbol="HBL" size={LOGO_SIZE} shape="square" />), title: 'HBL', subtitle: 'Habib Bank Limited', amount: `−${f.money(t.net.toFixed(2), 2)}`, sections: t.sections };
     }
   }
 }
 
+/** The trade samples carry their broker as the chip beside Buy / Sell (AKD on the buy, KTrade on the sell). */
+const brokerTag = (code: string) => ({ icon: <BrokerLogo code={code} size={18} />, text: brokerShort(code) });
+
 function ReceiptSample({ kind, saved }: { kind: string; saved: boolean }) {
   const f = useReceiptFmt();
   const p = useTheme();
-  const r = sampleReceipt(kind, f);
+  const base = sampleReceipt(kind, f);
+  const r: ReceiptProps = kind === 'buy' ? { ...base, tag: brokerTag('akd') } : kind === 'sell' ? { ...base, tag: brokerTag('ktrade') } : base;
   if (!saved) return <ReceiptScreen receipt={r} file={`sample-${kind}.png`} />;
   return <View style={{ flex: 1, backgroundColor: p.bg, padding: space.md }}><ReceiptCard {...r} brand /></View>;
 }
