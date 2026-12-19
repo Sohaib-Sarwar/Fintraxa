@@ -1,14 +1,14 @@
 /**
- * PSX logos replaced by the company's own artwork (owner, 2026-12-11; built by scripts/build-stock-logos.mjs) and
+ * PSX logos replaced by the company's own artwork (owner, 2026-12-11; MARI + OGDC 2026-12-20; built by scripts/build-stock-logos.mjs) and
  * their file type. Every other symbol uses TradingView's SVG in public/stock-logos. Shared by web and phone (`@core`).
  */
-export const OFFICIAL_STOCK_LOGOS = { HBL: 'webp', MCB: 'svg', MEBL: 'webp', UBL: 'webp' };
+export const OFFICIAL_STOCK_LOGOS = { HBL: 'webp', MARI: 'webp', MCB: 'svg', MEBL: 'webp', OGDC: 'webp', UBL: 'webp' };
 
 /**
  * Bumped whenever official art changes: it goes in the address (?v=…) because the phone's image cache keeps a file by
  * its address forever — MCB.svg kept its name in the first change and the phone went on showing the old logo.
  */
-export const OFFICIAL_LOGO_VERSION = 2;
+export const OFFICIAL_LOGO_VERSION = 3;
 
 const clean = (symbol) => String(symbol ?? '').toUpperCase().replace(/XD$/, '');
 
