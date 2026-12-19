@@ -23,6 +23,9 @@ const LOGOS = [
   { symbol: 'HBL', file: 'HBL-Device-Logo-full_colour.png', pad: 0.06 },   // chevrons + HBL
   { symbol: 'MEBL', file: 'Meezan Logo.png', circleCut: true, pad: 0.01 },   // the seal fills the circle
   { symbol: 'MCB', file: 'MCB_Bank_Limited_logo_(2026).svg', pad: 0.08 },
+  // Approved by the owner 2026-12-20.
+  { symbol: 'MARI', file: 'mari new logo.png', pad: 0.08 },   // the M mark (its white wordmark vanishes on white)
+  { symbol: 'OGDC', file: 'OGDC new logo.jpg', pad: 0.03 },   // the ogdc wordmark
 ];
 
 /**

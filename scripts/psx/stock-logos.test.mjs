@@ -10,12 +10,14 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const PUB = join(ROOT, 'public');
 
 test('stock logo paths: official art first, TradingView SVG otherwise', () => {
-  assert.equal(stockLogoPath('ubl'), '/stock-logos/UBL.webp?v=2');
-  assert.equal(stockLogoPath('HBLXD'), '/stock-logos/HBL.webp?v=2');
-  assert.equal(stockLogoPath('MCB'), '/stock-logos/MCB.svg?v=2');
-  assert.equal(stockLogoPath('OGDC'), '/stock-logos/OGDC.svg');
+  assert.equal(stockLogoPath('ubl'), '/stock-logos/UBL.webp?v=3');
+  assert.equal(stockLogoPath('HBLXD'), '/stock-logos/HBL.webp?v=3');
+  assert.equal(stockLogoPath('MCB'), '/stock-logos/MCB.svg?v=3');
+  assert.equal(stockLogoPath('OGDC'), '/stock-logos/OGDC.webp?v=3');
+  assert.equal(stockLogoPath('MARI'), '/stock-logos/MARI.webp?v=3');
+  assert.equal(stockLogoPath('PPL'), '/stock-logos/PPL.svg');
   assert.equal(stockLogoPath(''), null);
-  assert.equal(officialStockLogo('OGDC'), null);
+  assert.equal(officialStockLogo('PPL'), null);
   assert.equal(isBitmapStockLogo('MEBL'), true);
   assert.equal(isBitmapStockLogo('MCB'), false);
   // web reads the same list before stockMeta.json (which still names the old SVGs)
