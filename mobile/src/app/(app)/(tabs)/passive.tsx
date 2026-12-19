@@ -11,7 +11,7 @@ import { CHART_MONTHS, usePeriod } from '@/features/range/usePeriod';
 import { ChartCard } from '@/features/today/ChartCard';
 import { monthLabel } from '@/lib/dates';
 import { compactNumber } from '@/lib/format';
-import { ErrorState, OfflinePill, Skeleton } from '@/ui/feedback';
+import { ErrorState, Skeleton } from '@/ui/feedback';
 import { useHidden } from '@/ui/Figures';
 import { Gap } from '@/ui/primitives';
 import { Screen } from '@/ui/Screen';
@@ -55,7 +55,6 @@ export default function PassiveTab() {
 
   return (
     <Screen title="Passive income" tabBar onRefresh={refetch} right={<RangeButton />} bottomSpace={BOTTOM_SPACE} onViewport={setViewport}>
-      <OfflinePill />
       <View style={{ height: fill }}>
         <PassiveCardPager total={a.totals.net} holders={holders} events={events} />
         <View style={styles.chartWrap}>

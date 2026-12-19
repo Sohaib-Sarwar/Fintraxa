@@ -17,7 +17,7 @@ import { NetWorthCard } from '@/features/today/NetWorthCard';
 import { ALL_TIME_START, fyOf, monthLabel, monthName, todayIso } from '@/lib/dates';
 import { autoDecimals, compactNumber, group, isLong, share } from '@/lib/format';
 import { useTracks } from '@/lib/store';
-import { EmptyState, ErrorState, OfflinePill, Skeleton } from '@/ui/feedback';
+import { EmptyState, ErrorState, Skeleton } from '@/ui/feedback';
 import { useHidden } from '@/ui/Figures';
 import { LineChart } from '@/ui/icons';
 import { AmcLogo, StockLogo } from '@/ui/Logos';
@@ -133,7 +133,6 @@ export default function InvestTab() {
 
   return (
     <Screen title={view === 'funds' ? 'Mutual funds' : 'Stocks'} tabBar onRefresh={refetch} right={<RangeButton />} bottomSpace={BOTTOM_SPACE} onViewport={setViewport}>
-      <OfflinePill />
       {loading ? (
         <><Skeleton height={200} radius={28} /><Gap h={space.xl} /><Skeleton height={260} radius={24} /></>
       ) : error ? <ErrorState onRetry={refetch} /> : (

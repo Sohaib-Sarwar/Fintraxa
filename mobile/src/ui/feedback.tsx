@@ -3,14 +3,14 @@
  * these instead of showing a blank or a raw error.
  */
 import NetInfo from '@react-native-community/netinfo';
-import { WifiOff } from '@/ui/icons';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { Button } from './primitives';
 import { Text } from './Text';
+import { systemNotice } from './systemNotice';
 import { useTheme } from './theme';
-import { radius, space } from './tokens';
+import { space } from './tokens';
 
 export function EmptyState({ icon, title, body, action, onAction }: { icon?: ReactNode; title: string; body?: string; action?: string; onAction?: () => void }) {
   return (
@@ -43,17 +43,25 @@ export function useOnline() {
   return online;
 }
 
-/** "Offline · last updated 21:40" (plan §6.7). */
-export function OfflinePill({ updatedAt }: { updatedAt?: string | null }) {
-  const p = useTheme();
+/** A connection drop shorter than this (NetInfo flickers while the radio switches) says nothing. */
+const OFFLINE_GRACE_MS = 1500;
+
+/**
+ * Connection changes as Android system toasts (owner, 2026-12-20: just "You're offline" and "You're back online"):
+ * they replaced the "Offline" pill that sat in the page and pushed the fixed tab layouts into scrolling. "Back online"
+ * only follows a drop that was announced. Mounted once, in the tabs.
+ */
+export function useOfflineNotice() {
   const online = useOnline();
-  if (online) return null;
-  return (
-    <View style={[styles.offline, { backgroundColor: p.warnSoft }]} accessibilityLiveRegion="polite">
-      <WifiOff size={14} color={p.warn} />
-      <Text variant="label" tone="warn">Offline{updatedAt ? ` · last updated ${updatedAt}` : ' · showing saved figures'}</Text>
-    </View>
-  );
+  const announced = useRef(false);
+  useEffect(() => {
+    if (online) {
+      if (announced.current) { announced.current = false; systemNotice('You’re back online'); }
+      return undefined;
+    }
+    const t = setTimeout(() => { announced.current = true; systemNotice('You’re offline'); }, OFFLINE_GRACE_MS);
+    return () => clearTimeout(t);
+  }, [online]);
 }
 
 // ── Toast: the Apple-style top banner lives in NotificationBanner.tsx ──
@@ -61,5 +69,4 @@ export { toast, ToastHost, useToast, type ToastTone } from './NotificationBanner
 
 const styles = StyleSheet.create({
   empty: { alignItems: 'center', gap: space.sm, paddingVertical: space.xxxl, paddingHorizontal: space.xl },
-  offline: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.pill, marginBottom: space.md },
 });

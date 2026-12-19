@@ -129,7 +129,8 @@ export function sinceLastLooked(prev: { at: number; stocks: number; funds: numbe
   return out;
 }
 
-export type NeedsItem = { key: string; title: string; detail: string; tone: 'warn' | 'info'; href?: string };
+/** `notice`: the one-line system toast Home shows for it (owner, 2026-12-20: formal, brief, never a card in the page). */
+export type NeedsItem = { key: string; title: string; detail: string; notice: string; tone: 'warn' | 'info'; href?: string };
 
 /** The single "Needs you" strip (plan §3.6): at most 3 items, most important first. */
 export function needsYou(input: {
@@ -138,18 +139,35 @@ export function needsYou(input: {
 }): NeedsItem[] {
   const items: NeedsItem[] = [];
   if (input.pendingReview > 0) {
-    items.push({ key: 'review', title: `${input.pendingReview} statement ${input.pendingReview === 1 ? 'entry' : 'entries'} to review`, detail: 'Open Imports on the web app to approve or exclude them.', tone: 'info' });
+    const one = input.pendingReview === 1;
+    items.push({
+      key: 'review', title: `${input.pendingReview} statement ${one ? 'entry' : 'entries'} to review`, detail: 'Open Imports on the web app to approve or exclude them.',
+      notice: `${input.pendingReview} statement ${one ? 'entry is' : 'entries are'} waiting for review on the web app.`, tone: 'info',
+    });
   }
   const stale = staleFeeds(input.health ?? [], input.now ?? new Date())
     .filter((f) => (f.feed === 'psx' && input.tracks.stocks) || (f.feed === 'mufap' && input.tracks.funds));
   for (const f of stale) {
-    items.push({ key: `stale-${f.feed}`, title: `${f.feed === 'psx' ? 'PSX prices' : 'Fund NAVs'} are ${f.behind} working day${f.behind === 1 ? '' : 's'} behind`, detail: 'Figures use the last published prices. Refresh in Me › Market prices.', tone: 'warn' });
+    const what = f.feed === 'psx' ? 'PSX prices' : 'Fund NAVs';
+    const days = `${f.behind} working day${f.behind === 1 ? '' : 's'}`;
+    items.push({
+      key: `stale-${f.feed}`, title: `${what} are ${days} behind`, detail: 'Figures use the last published prices. Refresh in Me › Refresh my prices.',
+      notice: `${what} are ${days} out of date. Please refresh them in Me.`, tone: 'warn',
+    });
   }
   const unpriced = [
     ...(input.tracks.funds ? input.funds?.positions.filter((p) => p.isOpen && p.flags.includes('no_price')).map((p) => p.fundName ?? 'A fund') ?? [] : []),
     ...(input.tracks.stocks ? input.stocks?.positions.filter((p) => p.isOpen && p.value === null).map((p) => p.symbol) ?? [] : []),
   ];
-  if (unpriced.length) items.push({ key: 'unpriced', title: `No price for ${unpriced.slice(0, 2).join(', ')}${unpriced.length > 2 ? ` +${unpriced.length - 2}` : ''}`, detail: 'Valued at cost until a price is published.', tone: 'warn' });
+  if (unpriced.length) {
+    const names = `${unpriced.slice(0, 2).join(', ')}${unpriced.length > 2 ? ` +${unpriced.length - 2}` : ''}`;
+    items.push({
+      key: 'unpriced', title: `No price for ${names}`, detail: 'Valued at cost until a price is published.',
+      // Android 12+ cuts a text toast at two lines: one name, or just the count.
+      notice: unpriced.length === 1 ? `No price for ${unpriced[0]} yet. Valued at cost.` : `${unpriced.length} holdings have no price yet. Valued at cost.`,
+      tone: 'warn',
+    });
+  }
   return items.slice(0, 3);
 }
 

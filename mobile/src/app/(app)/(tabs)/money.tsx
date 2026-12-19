@@ -13,7 +13,7 @@ import { usePassive } from '@/data/portfolio';
 import { useTransactions } from '@/data/queries';
 import { addMonths, monthLabel, monthName, monthOf, monthRange, todayIso } from '@/lib/dates';
 import { compactNumber } from '@/lib/format';
-import { ErrorState, OfflinePill, Skeleton } from '@/ui/feedback';
+import { ErrorState, Skeleton } from '@/ui/feedback';
 import type { Bar } from '@/ui/charts';
 import { Money, useHidden } from '@/ui/Figures';
 import { ArrowDownRight, ArrowUpRight, Banknote, ShoppingBag } from '@/ui/icons';
@@ -157,7 +157,6 @@ export default function WalletTab() {
 
   return (
     <Screen title="Wallet" tabBar right={right} bottomSpace={BOTTOM_SPACE} onViewport={setViewport} onRefresh={() => txns.refetch()}>
-      <OfflinePill />
       <View style={{ height: fill }}>
         <MonthCardPager months={months} month={month} onChange={setMonth} figures={figures} />
         <View style={styles.chartWrap}>
