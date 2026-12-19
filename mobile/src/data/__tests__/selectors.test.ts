@@ -110,6 +110,18 @@ describe('needsYou', () => {
     expect(items.map((i) => i.key)).toEqual(['review', 'stale-psx']);
     expect(items[0].title).toBe('2 statement entries to review');
   });
+
+  test('each item carries a brief, formal toast line (two lines at most on Android)', () => {
+    const health = [{ feed: 'psx', latest_data: '2026-11-03', last_success: null, last_error: null, last_error_at: null }];
+    const stocks = { positions: [{ isOpen: true, value: null, symbol: 'MARI' }] } as never;
+    const items = needsYou({ pendingReview: 1, health, funds: null, stocks, tracks: { funds: false, stocks: true }, now: new Date('2026-11-13T19:00:00+05:00') });
+    expect(items.map((i) => i.notice)).toEqual([
+      '1 statement entry is waiting for review on the web app.',
+      expect.stringMatching(/^PSX prices are \d+ working days out of date\. Please refresh them in Me\.$/),
+      'No price for MARI yet. Valued at cost.',
+    ]);
+    for (const i of items) expect(i.notice.length).toBeLessThanOrEqual(80);
+  });
 });
 
 describe('monthFigures', () => {

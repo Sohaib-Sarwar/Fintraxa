@@ -7,6 +7,7 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { useInvestView } from '@/features/nav/investView';
 import { UpdateBanner } from '@/features/me/UpdateBanner';
 import { useToday } from '@/features/today/useToday';
+import { useNeedsNotices } from '@/features/today/useNeedsNotices';
 import { markHomeReady, useCurtain } from '@/features/session/SignInCurtain';
 import { useAvatarUrl, useDividends, useProfile, useSnapshots } from '@/data/queries';
 import { dividendsByMonth, monthEndBarsFor, type MonthBar } from '@/data/selectors';
@@ -20,11 +21,11 @@ import { type DonutItem } from '@/features/today/AllocationDonut';
 import { ChartCard, TipRows } from '@/features/today/ChartCard';
 import { CARD_RATIO, NetWorthCard } from '@/features/today/NetWorthCard';
 import { useWorthSheet } from '@/features/today/worthSheetStore';
-import { EmptyState, ErrorState, OfflinePill, Skeleton } from '@/ui/feedback';
+import { EmptyState, ErrorState, Skeleton } from '@/ui/feedback';
 import { Money, useHidden } from '@/ui/Figures';
-import { AlertTriangle, FileText, FileUp } from '@/ui/icons';
+import { FileUp } from '@/ui/icons';
 import { AmcLogo, Avatar, StockLogo } from '@/ui/Logos';
-import { Card, SectionHeader } from '@/ui/primitives';
+import { Card } from '@/ui/primitives';
 import { Screen } from '@/ui/Screen';
 import { Text } from '@/ui/Text';
 import { useTheme } from '@/ui/theme';
@@ -96,6 +97,8 @@ export default function Home() {
     const f = requestAnimationFrame(markHomeReady);
     return () => cancelAnimationFrame(f);
   }, [d.loading, curtainWaiting]);
+  // Prices behind / no price / statements to review: Android system toasts, never cards that make Home scroll.
+  useNeedsNotices(d.needs, !d.loading && !d.error);
   const insets = useSafeAreaInsets();
   const name = firstName(user, d.profileName);
   const header = <HomeHeader name={name} />;
@@ -142,7 +145,6 @@ export default function Home() {
   return (
     <Screen header={header} tabBar bottomSpace={BOTTOM_SPACE} onViewport={setViewport} onRefresh={() => Promise.all([d.refetch(), snaps.refetch(), divs.refetch()])}>
       <UpdateBanner />
-      <OfflinePill />
 
       <View style={{ height: fill }}>
       {!d.hasAnything ? (
@@ -179,26 +181,6 @@ export default function Home() {
         </Animated.View>
       ) : null}
       </View>
-
-      {d.needs.length ? (
-        <>
-          <SectionHeader title="Needs you" />
-          <View style={{ gap: space.sm }}>
-            {d.needs.map((n) => (
-              <Card key={n.key} style={styles.needCard}>
-                <View style={[styles.needIcon, { backgroundColor: n.tone === 'warn' ? p.warnSoft : p.accentSoft }]}>
-                  {n.tone === 'warn' ? <AlertTriangle size={18} color={p.warn} /> : <FileText size={18} color={p.mode === 'dark' ? p.accent : p.accentDeep} />}
-                </View>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text variant="bodyStrong">{n.title}</Text>
-                  <Text variant="caption" tone="ink2">{n.detail}</Text>
-                </View>
-              </Card>
-            ))}
-          </View>
-        </>
-      ) : null}
-
     </Screen>
   );
 }
@@ -207,7 +189,5 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: space.md, height: 44 },
   name: { flex: 1, fontFamily: font.semibold, fontSize: 19, lineHeight: 24, letterSpacing: -0.3 },
   chartWrap: { flex: 1, marginTop: space.md },
-  needCard: { flexDirection: 'row', gap: space.md, alignItems: 'flex-start', padding: space.lg },
-  needIcon: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   lineRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 42 },
 });

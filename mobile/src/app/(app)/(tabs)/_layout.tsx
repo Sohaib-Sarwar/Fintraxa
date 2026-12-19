@@ -17,6 +17,7 @@ import { haptic } from '@/lib/haptics';
 import { useTracks } from '@/lib/store';
 import { useTabBarProps, type BarProps } from '@/features/nav/tabBarStore';
 import { CandlestickChart, ChartPie, House, PiggyBank, Plus, TrendingUp, Wallet, type LucideIcon } from '@/ui/icons';
+import { useOfflineNotice } from '@/ui/feedback';
 import { Text } from '@/ui/Text';
 import { useGlass } from '@/ui/glass';
 import { useTheme } from '@/ui/theme';
@@ -200,6 +201,7 @@ function useDoubleBackExit() {
 
 export default function TabsLayout() {
   useDoubleBackExit();
+  useOfflineNotice();
   const uid = useUid();
   const t = useTracks(uid);
   const invest = t.funds || t.stocks;
