@@ -19,7 +19,7 @@
 const argBase = process.argv.indexOf('--base');
 const BASE = (argBase > -1 ? process.argv[argBase + 1] : null)
   || process.env.VITE_API_BASE_URL
-  || 'https://sohaib-sarwar.github.io/PSX-MUFAP-MicroService/api';
+  || 'https://nirkh.vercel.app/api';
 
 let failures = 0;
 let checks = 0;

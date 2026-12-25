@@ -23,7 +23,7 @@ export const GUTTER = { xs: 2, sm: 3, md: 4 };
 export const ANCHOR_OFFSET = 96;
 
 export const GITHUB_URL = 'https://github.com/Sohaib-Sarwar/Fintraxa';
-export const MARKET_URL = 'https://sohaib-sarwar.github.io/PSX-MUFAP-MicroService/';
+export const MARKET_URL = 'https://nirkh.vercel.app/';
 
 export const NAV_LINKS = [
   { id: 'product', label: 'Product' },

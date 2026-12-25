@@ -14,7 +14,9 @@ function need(key: keyof Extra): string {
 export const env = {
   supabaseUrl: need('supabaseUrl'),
   supabaseKey: need('supabaseKey'),
-  marketApi: need('marketApi').replace(/\/+$/, ''),
+  // Here and not in app.config.ts: `extra` is part of the native fingerprint, so changing it there would ask every
+  // installed phone for a new APK instead of an over-the-air update.
+  marketApi: 'https://nirkh.vercel.app/api',
   webApp: need('webApp').replace(/\/+$/, ''),
 };
 

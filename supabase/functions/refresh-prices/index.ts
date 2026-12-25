@@ -13,7 +13,7 @@ import { aiFallback } from './aiFallback.js';
 import { readerPrompt } from './amcReader.js';
 
 const QUOTES_URL = Deno.env.get('MARKET_QUOTES_URL') ?? 'https://pk-finance-cron.pk-microservice.workers.dev/v1/quotes';
-const FUNDS_URL = Deno.env.get('MARKET_FUNDS_URL') ?? 'https://sohaib-sarwar.github.io/PSX-MUFAP-MicroService/api/mufap/funds.json';
+const FUNDS_URL = Deno.env.get('MARKET_FUNDS_URL') ?? 'https://nirkh.vercel.app/api/mufap/funds.json';
 const ALLOWED_ORIGINS = (Deno.env.get('MF_ALLOWED_ORIGINS') ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
 function cors(origin: string | null) {

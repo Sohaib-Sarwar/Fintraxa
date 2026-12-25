@@ -31,7 +31,7 @@
 
 <sub>▶ Click for the narrated product walkthrough (MP4). The demo uses a demo account with made-up data.</sub>
 
-<p><a href="https://fintraxa.vercel.app"><strong>Live app</strong></a> · <a href="docs/demo/fintraxa-demo.mp4"><strong>Demo video</strong></a> · <a href="https://github.com/Sohaib-Sarwar/PSX-MUFAP-MicroService"><strong>Market data service</strong></a> · <a href="CONTEXT.md"><strong>Engineering handbook</strong></a></p>
+<p><a href="https://fintraxa.vercel.app"><strong>Live app</strong></a> · <a href="docs/demo/fintraxa-demo.mp4"><strong>Demo video</strong></a> · <a href="https://github.com/Sohaib-Sarwar/Nirkh"><strong>Market data service</strong></a> · <a href="CONTEXT.md"><strong>Engineering handbook</strong></a></p>
 
 </div>
 
@@ -257,11 +257,11 @@ flowchart LR
 ## Market data microservice
 
 Fintraxa reads prices from its own data service,
-[PSX-MUFAP-MicroService](https://github.com/Sohaib-Sarwar/PSX-MUFAP-MicroService): Python scrapers on GitHub
+[Nirkh](https://github.com/Sohaib-Sarwar/Nirkh): Python scrapers on GitHub
 Actions collect 760 PSX instruments, 18 indices and about 580 mutual funds from PSX and MUFAP, validate every row,
 and publish versioned static JSON on GitHub Pages. Every response says when it was fetched and when it goes stale.
 A Cloudflare Worker serves live quotes for the holdings a user asks to refresh, with fund managers' own price pages
-as a fallback when MUFAP blocks bots. [Dashboard](https://sohaib-sarwar.github.io/PSX-MUFAP-MicroService/).
+as a fallback when MUFAP blocks bots. [Website](https://nirkh.vercel.app).
 
 ---
 
