@@ -39,7 +39,7 @@
   <tr>
     <td align="center"><b>Exact to the paisa</b><br/><sub>profit and tax engines verified against real broker, fund and NCCPL statements</sub></td>
     <td align="center"><b>Grounded AI</b><br/><sub>the model explains, the code calculates; invented numbers are rejected</sub></td>
-    <td align="center"><b>Live market data</b><br/><sub>760 PSX instruments, 18 indices and about 580 funds from its own data service</sub></td>
+    <td align="center"><b>Live market data</b><br/><sub>760 PSX instruments, 18 indices and 595 funds from its own data service</sub></td>
     <td align="center"><b>Web and phone</b><br/><sub>one set of calculation engines shared by React and React Native</sub></td>
   </tr>
 </table>
@@ -90,13 +90,6 @@ those figures and explains them, and the server rejects any AI sentence that quo
 | ![Market data microservice dashboard](docs/demo/market-microservice.gif) | Installs on iPhone and Android from [fintraxa.vercel.app/m](https://fintraxa.vercel.app/m); shown on the landing page. |
 
 <sub>The full narrated walkthrough (1920×1200, about 4 minutes, voice-over and captions) is <a href="docs/demo/fintraxa-demo.mp4">docs/demo/fintraxa-demo.mp4</a>.</sub>
-
----|---|
-| ![Xyro chat answering a diversification question](docs/demo/xyro-chat.gif) | ![AI review panel on the PSX portfolio](docs/demo/holdings-review.gif) |
-| **AI Copilot: review, dividends, ideas, news** | **Scan a receipt into a transaction** |
-| ![AI Copilot page](docs/demo/ai-copilot.gif) | ![Receipt scanning](docs/demo/receipt-scan.gif) |
-| **Dividend outlook** | **PSX & MUFAP market data service** |
-| ![Dividend outlook](docs/demo/dividend-outlook.gif) | ![Market data microservice dashboard](docs/demo/market-microservice.gif) |
 
 ---
 
@@ -258,7 +251,7 @@ flowchart LR
 
 Fintraxa reads prices from its own data service,
 [Nirkh](https://github.com/Sohaib-Sarwar/Nirkh): Python scrapers on GitHub
-Actions collect 760 PSX instruments, 18 indices and about 580 mutual funds from PSX and MUFAP, validate every row,
+Actions collect 760 PSX instruments, 18 indices and 595 mutual funds from PSX and MUFAP, validate every row,
 and publish versioned static JSON on GitHub Pages. Every response says when it was fetched and when it goes stale.
 A Cloudflare Worker serves live quotes for the holdings a user asks to refresh, with fund managers' own price pages
 as a fallback when MUFAP blocks bots. [Website](https://nirkh.vercel.app).
