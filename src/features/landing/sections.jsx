@@ -459,7 +459,7 @@ export function MarketData() {
                 width: 7, height: 7, borderRadius: '50%', bgcolor: T.pos, boxShadow: `0 0 0 0 ${T.pos}`,
                 animation: 'lpLive 2.4s ease-out infinite', '@keyframes lpLive': { '0%': { boxShadow: '0 0 0 0 rgba(60,207,142,0.55)' }, '100%': { boxShadow: '0 0 0 8px rgba(60,207,142,0)' } },
               }} />
-              published · sohaib-sarwar.github.io
+              published · nirkh.vercel.app
             </Box>
             {FEEDS.map((f, i) => (
               <Box key={f.path} sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr auto', sm: '1.3fr 0.8fr 1fr' }, gap: 1.5, alignItems: 'center', px: 2, py: 1.75, borderTop: i ? `1px solid ${T.hairline}` : 0, fontSize: { xs: '0.78rem', sm: '0.82rem' } }}>

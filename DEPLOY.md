@@ -123,7 +123,7 @@ and every push to `main` deploys on its own.
 3. Check the freshness dot near a price list — it reports the **session the
    prices describe**, not when the file was fetched. Amber means the service's
    own scheduled refresh is overdue.
-4. DevTools → Network: requests to `sohaib-sarwar.github.io` return `200`, and
+4. DevTools → Network: requests to `nirkh.vercel.app` return `200`, and
    on a reload most are served by the service worker.
 5. DevTools → Console: clean.
 

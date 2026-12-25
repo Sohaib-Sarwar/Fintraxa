@@ -24,7 +24,7 @@ import { balanceCheck, balanceOnlyStatus } from '../_shared/mf/balance.js';
 
 export const LIMITS = { maxBytes: 10 * 1024 * 1024, maxPages: 40, importsPerHour: 30, leaseSeconds: 120 };
 const PATH_RE = /^([0-9a-f-]{36})\/([0-9a-f]{64})\.pdf$/;
-const MUFAP_URL = 'https://sohaib-sarwar.github.io/PSX-MUFAP-MicroService/api/mufap/funds.json';
+const MUFAP_URL = 'https://nirkh.vercel.app/api/mufap/funds.json';
 
 export class HttpError extends Error {
   constructor(status, category, message, { retryable = false, recovery = null } = {}) {

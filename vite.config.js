@@ -44,7 +44,7 @@ export default defineConfig({
         // uploaded; keep it out of the install-time precache and fetch it on demand.
         globIgnores: ['**/pdfjs-*.js', 'm/**'],
         runtimeCaching: [
-          // The market data service publishes static JSON to GitHub Pages and
+          // The market data service publishes static JSON (nirkh.vercel.app) and
           // refreshes on a schedule: PSX once per working day after the close,
           // MUFAP hourly on working evenings. StaleWhileRevalidate suits that
           // exactly — the cached copy is almost always the current one, so the
@@ -53,8 +53,7 @@ export default defineConfig({
           // cold start wait on the network for a file that had not moved.
           {
             urlPattern: ({ url }) =>
-              url.hostname === 'sohaib-sarwar.github.io'
-              && url.pathname.includes('/PSX-MUFAP-MicroService/'),
+              url.hostname === 'nirkh.vercel.app' && url.pathname.startsWith('/api/'),
             handler: 'StaleWhileRevalidate',
             options: {
               cacheName: 'market-data',

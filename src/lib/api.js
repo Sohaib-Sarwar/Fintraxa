@@ -25,7 +25,7 @@
  * envelope intact so callers can read `freshness`; `unwrap` takes just `data`.
  */
 
-const DEFAULT_BASE = 'https://sohaib-sarwar.github.io/PSX-MUFAP-MicroService/api';
+const DEFAULT_BASE = 'https://nirkh.vercel.app/api';
 
 // Optional-chained so the module also loads outside Vite — `import.meta.env` is
 // undefined under plain Node, and the unit tests import this file directly.

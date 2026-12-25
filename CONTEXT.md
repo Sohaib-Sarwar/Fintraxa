@@ -250,7 +250,7 @@ same module via `@core` with expo-crypto SHA-1). CSP `connect-src` allows `https
 
 ## 9. Market data
 
-- Base URL `VITE_API_BASE_URL` (default GitHub Pages `…/PSX-MUFAP-MicroService/api/`). Read only through `marketQueries.js` (keys `['psx',…]`, `['mufap',…]`).
+- Base URL `VITE_API_BASE_URL` (default `https://nirkh.vercel.app/api`, a Vercel rewrite of the GitHub Pages JSON, so the address survives a repo rename). Read only through `marketQueries.js` (keys `['psx',…]`, `['mufap',…]`).
 - Paths used: `psx/stocks.json`, `psx/stocks/{sym}.json`, `psx/stocks/{gainers,losers,active,quoted,summary}.json`,
   `psx/stocks/top/{metric}.json`, `psx/sectors*.json`, `psx/indices.json`, `psx/indices/{slug}.json`, `psx/market-status.json`,
   `psx/session.json`, `mufap/funds.json`, `mufap/fund/{key}.json`, `mufap/funds/*`, `search.json`, `freshness.json`.
@@ -420,6 +420,7 @@ category glyphs map MUI names → MaterialIcons (`src/ui/categoryIcons.ts`, test
 
 Newest first. One line per change: date, commit (or "data"), what and why. Data fixes name the user only by role.
 
+- 2026-12-26 — Market data address: the service repo was renamed `Nirkh`, and its old GitHub Pages address now returns 404. Web, phone (`mobile/src/lib/env.ts`, not `extra`, so it ships over the air), `refresh-prices` / `dividends-scan` / `mf-import` and `market_private.request_snapshots()` (migration `20261226010000`) read `https://nirkh.vercel.app/api`. CSP keeps the old host for cached pages.
 - 2026-12-20 — Docs: `docs/mobile/BACKLOG.md` (owner: keep feature ideas as a backlog with full requirements for the coming week). Nothing built; P1 = search, savings goal, lent & borrowed, upcoming bills, monthly report card.
 - 2026-12-20 — Phone: status notices are Android system toasts, never content in the page (owner: Home "becomes scrollable"; "formal, like Press back again to exit"). Cause: Home, Wallet, Passive and Invest size their card + chart to exactly the space above the nav, and the `OfflinePill` (top) and Home's "Needs you" cards (bottom) sat outside it. Now: `ui/systemNotice.ts` (`ToastAndroid` LONG; the /m web app uses the floating banner); `useOfflineNotice` in the tabs layout says "You're offline" after 1.5 s offline and "You're back online" when an announced drop ends (`OfflinePill` removed); `features/today/useNeedsNotices.ts` turns Home's needs (prices behind, no price, statements to review) into one-line toasts — each key once per app run, at most two, warnings first, none while offline — from the new `NeedsItem.notice` text in `selectors.ts` (≤ 80 chars: Android 12+ cuts toasts at two lines). JS only (OTA). Tests: `selectors.test.ts` (+1); mobile 366/366.
 - 2026-12-20 — Logos (owner-supplied art, approved by the owner from a preview): MARI = the blue/green "M" mark (the file's white wordmark drops out on the white tile), OGDC = the teal "ogdc" wordmark; both 256 px WebP via `scripts/build-stock-logos.mjs`, added to `OFFICIAL_STOCK_LOGOS`; the TradingView `MARI.svg` / `OGDC.svg` removed; `OFFICIAL_LOGO_VERSION` 2 → 3 so phones fetch the new files. Test `stock-logos.test.mjs` updated (3/3).

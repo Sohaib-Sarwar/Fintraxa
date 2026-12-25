@@ -6,7 +6,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { scan } from './handler.js';
 
-const BOARD_URL = Deno.env.get('MARKET_STOCKS_URL') ?? 'https://sohaib-sarwar.github.io/PSX-MUFAP-MicroService/api/psx/stocks.json';
+const BOARD_URL = Deno.env.get('MARKET_STOCKS_URL') ?? 'https://nirkh.vercel.app/api/psx/stocks.json';
 const ALLOWED_ORIGINS = (Deno.env.get('MF_ALLOWED_ORIGINS') ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 
