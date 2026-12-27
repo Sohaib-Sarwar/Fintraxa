@@ -420,6 +420,7 @@ category glyphs map MUI names → MaterialIcons (`src/ui/categoryIcons.ts`, test
 
 Newest first. One line per change: date, commit (or "data"), what and why. Data fixes name the user only by role.
 
+- 2026-12-27 — `dividends-scan`: PSX now also prints book closures as `2027-01-19`; the parser read only `19/01/2027` and dropped those dividends silently. Both are read, and a held share's dividend with no readable date is now reported in the scan's `notes`.
 - 2026-12-27 — Link preview: sharing the site showed the old logo picture. `index.html` now names `public/fintraxa-cover.jpg` (2400×1260, demo figures) by its full address, and `build-mobile-web.mjs` copies the preview tags to /m, which had none. A new picture needs a new file name: chat apps cache by address. Source: `Covers/_src/poster.mjs link` (local). `public/og-image.jpg` removed.
 - 2026-12-26 — Market data address: the service repo was renamed `Nirkh`, and its old GitHub Pages address now returns 404. Web, phone (`mobile/src/lib/env.ts`, not `extra`, so it ships over the air), `refresh-prices` / `dividends-scan` / `mf-import` and `market_private.request_snapshots()` (migration `20261226010000`) read `https://nirkh.vercel.app/api`. CSP keeps the old host for cached pages. Deployed: `dividends-scan` v2, `refresh-prices` v16, `mf-import` v6.
 - 2026-12-20 — Docs: `docs/mobile/BACKLOG.md` (owner: keep feature ideas as a backlog with full requirements for the coming week). Nothing built; P1 = search, savings goal, lent & borrowed, upcoming bills, monthly report card.

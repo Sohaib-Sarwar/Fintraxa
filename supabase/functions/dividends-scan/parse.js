@@ -21,11 +21,12 @@ export function monDate(s) {
   return `${m[3]}-${pad(MON[m[1].toLowerCase()])}-${pad(m[2])}`;
 }
 
-/** '09/11/2026' → '2026-11-09' (a real calendar date, else null). */
+/** '09/11/2026' or '2026-11-09' (PSX prints both since Nov 2026) → '2026-11-09' (a real calendar date, else null). */
 export function dmy(s) {
-  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(s ?? '').trim());
-  if (!m) return null;
-  const iso = `${m[3]}-${pad(m[2])}-${pad(m[1])}`;
+  const t = String(s ?? '').trim();
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(t);
+  const iso = m ? `${m[3]}-${pad(m[2])}-${pad(m[1])}` : /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : null;
+  if (!iso) return null;
   const d = new Date(`${iso}T00:00:00Z`);
   return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== iso ? null : iso;
 }
@@ -108,11 +109,13 @@ export function toSyncRows(rows, { symbols, board, faceValues = new Map(), today
   const held = new Set(symbols.map((x) => String(x).toUpperCase()));
   const byName = new Map();
   for (const b of board ?? []) if (held.has(String(b.symbol).toUpperCase())) byName.set(normName(b.name), String(b.symbol).toUpperCase());
-  const out = []; const missingFace = new Set(); const seen = new Set();
+  const out = []; const missingFace = new Set(); const undated = new Set(); const seen = new Set();
   const since = addDays(today, -60);
   for (const r of rows) {
     const symbol = byName.get(normName(r.company));
-    if (!symbol || !r.bc || r.bc.from < since) continue;
+    if (!symbol) continue;
+    if (!r.bc) { if (r.announced_on >= addDays(today, -30)) undated.add(symbol); continue; } // reported, never dropped in silence
+    if (r.bc.from < since) continue;
     for (const e of cashEntries(r.cell)) {
       const fv = faceValues.get(symbol) ?? null;
       const dps = e.rs ?? (fv ? Math.round(e.percent * fv) / 100 : null);
@@ -128,5 +131,5 @@ export function toSyncRows(rows, { symbols, board, faceValues = new Map(), today
       });
     }
   }
-  return { rows: out, missingFace: [...missingFace] };
+  return { rows: out, missingFace: [...missingFace], undated: [...undated] };
 }
