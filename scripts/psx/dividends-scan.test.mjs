@@ -24,6 +24,19 @@ test('dates and book closure: PSX formats, impossible dates rejected', () => {
   assert.equal(bookClosure('13/10/2026 - 13/10/2026 - 20/10/2026 - 20/10/2026'), null);
   assert.equal(bookClosure('-'), null);
   assert.equal(bookClosure('11/11/2026 - 09/11/2026'), null);
+  // PSX's second format (seen from 12 Nov 2026): it silently dropped Thal, JDW and Mehran Sugar's dividends.
+  assert.equal(dmy('2027-01-19'), '2027-01-19');
+  assert.equal(dmy('2027-02-30'), null);
+  assert.deepEqual(bookClosure('2027-01-19 - 2027-01-26'), { from: '2027-01-19', to: '2027-01-26' });
+  assert.equal(bookClosure('2027-01-26 - 2027-01-19'), null);
+});
+
+test('announcements table: a row dated in the ISO format is read, not dropped', () => {
+  const cells = ['Mehran Sugar Mills Limited', '16:25:01', '30/09/2026(YR)', '0 (B) - 0 (R) - 20 (D)', '446.41', '429.71', '5.73', '-', '2027-01-19 - 2027-01-25'];
+  const rows = parseAnnouncements(`<h4>Dec 24, 2026</h4><table><tr>${cells.map((c) => `<td>${c}</td>`).join('')}</tr></table>`);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].bc, { from: '2027-01-19', to: '2027-01-25' });
+  assert.deepEqual(cashEntries(rows[0].cell), [{ percent: 20, rs: null, type: 'interim', interim_no: null }]);
 });
 
 test('dividend cell: %, Rs, interim number, final, bonus ignored, no % sign', () => {
@@ -44,6 +57,13 @@ test('announcements table (real PSX copy): only cash dividends, dated by their h
   assert.equal(ffc.announced_on, '2026-10-28');
   assert.equal(ffc.cell, '185%(iii) (D)');
   assert.ok(rows.every((r) => /\(D\)/.test(r.cell)));
+});
+
+test('a held stock whose dividend has no readable date is reported, not dropped in silence', () => {
+  const row = (announced_on) => [{ announced_on, company: 'Fauji Fertilizer Company Limited', period: '', cell: '50% (D)', agm: null, bc: null, raw: '' }];
+  const opts = { symbols: ['FFC'], board: BOARD, faceValues: new Map([['FFC', 10]]), today: '2026-12-27' };
+  assert.deepEqual(toSyncRows(row('2026-12-24'), opts), { rows: [], missingFace: [], undated: ['FFC'] });
+  assert.deepEqual(toSyncRows(row('2026-09-01'), opts).undated, []);
 });
 
 test('company page: face value, announcements with document ids', () => {

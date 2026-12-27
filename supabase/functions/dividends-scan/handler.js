@@ -62,6 +62,7 @@ export async function scan({ userId = null, admin, fetchText, board, generate = 
     const names = await board().catch(() => []);
     const built = toSyncRows(table, { symbols, board: names, faceValues, today });
     rows = built.rows; source = 'psx';
+    if (built.undated.length) notes.push(`Dividend without a readable book closure date: ${built.undated.join(', ')}`);
     if (built.missingFace.length) notes.push(`Face value unknown, skipped for now: ${built.missingFace.join(', ')}`);
   } else if (generate) {
     // Fallback: each held company's recent declaration letters, read once each.

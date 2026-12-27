@@ -69,7 +69,11 @@ writeFileSync(join(root, 'dist', 'm-sw.js'), [
 
 const htmlPath = join(out, 'index.html');
 let html = readFileSync(htmlPath, 'utf8');
+// The link preview tags, from the web page: a link copied on a phone is /m, and needs the same picture.
+const preview = readFileSync(join(root, 'index.html'), 'utf8').match(/<meta (?:property="og:|name="twitter:)[^>]*>/g) ?? [];
+if (!preview.some((t) => t.includes('og:image"'))) throw new Error('index.html has no og:image tag to copy to /m.');
 const head = [
+  ...preview,
   '<link rel="manifest" href="/m/manifest.webmanifest" />',
   '<meta name="theme-color" content="#000000" />',
   '<meta name="mobile-web-app-capable" content="yes" />',
