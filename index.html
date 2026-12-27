@@ -37,12 +37,18 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="description" content="Personal Finance & Investment Management" />
     
-    <meta property="og:title" content="Fintraxa" />
-    <meta property="og:description" content="Personal Finance & Investment Management" />
+    <!-- Link preview (WhatsApp, LinkedIn, X). The image address must be absolute; give a new picture a new file name,
+         since those apps cache by address. build-mobile-web.mjs copies these tags to /m, where phones land. -->
+    <meta property="og:site_name" content="Fintraxa" />
+    <meta property="og:title" content="Fintraxa: every rupee, in one place" />
+    <meta property="og:description" content="Track your PSX shares, mutual funds, dividends and spending on web and phone." />
     <meta property="og:type" content="website" />
-    <meta property="og:image" content="/og-image.jpg" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
+    <meta property="og:url" content="https://fintraxa.vercel.app/" />
+    <meta property="og:image" content="https://fintraxa.vercel.app/fintraxa-cover.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="2400" />
+    <meta property="og:image:height" content="1260" />
+    <meta property="og:image:alt" content="Fintraxa on a desktop and a phone, showing net worth, shares and funds" />
     <meta name="twitter:card" content="summary_large_image" />
 
     <!-- Icons. These all pointed at one 690 kB PNG, including as a 32x32
