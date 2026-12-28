@@ -41,6 +41,8 @@ export async function refreshMyPrices(onEvent, { signal } = {}) {
       try { last = JSON.parse(line); onEvent?.(last); } catch { /* a partial line; the next read completes it */ }
     }
   }
+  // Cut off before an answer (server time limit, lost connection): say so, or the page would wait for ever.
+  if (!['done', 'error', 'busy'].includes(last?.type)) throw new Error('the connection was lost before it finished. Try again in a minute.');
   return last;
 }
 

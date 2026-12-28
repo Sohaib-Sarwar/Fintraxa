@@ -2,17 +2,17 @@
 // database and a fake market worker. Fake prices only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { refresh, pickFund, pickNewest, MIN_GAP_MS, BATCH } from '../../supabase/functions/refresh-prices/handler.js';
+import { refresh, pickFund, pickNewest, MIN_GAP_MS, ABANDONED_MS, BATCH, retryManagers } from '../../supabase/functions/refresh-prices/handler.js';
 
 /** Just enough of supabase-js: one table (market_refresh_runs) and two RPCs. */
 function fakeAdmin({ targets, lastRun = null, tables = {}, recentAi = [] }) {
-  const runs = []; const saved = []; const filters = [];
+  const runs = []; const saved = []; const stuck = []; const filters = [];
   const table = (name) => {
     const q = { _op: 'select', _patch: null, _id: null, _name: name, _ai: false };
     Object.assign(q, {
-      select: () => q, eq: (c, v) => { if (c === 'id') q._id = v; else filters.push([c, 'eq', v]); return q; },
-      is: (c, v) => { filters.push([c, 'is', v]); return q; }, order: () => q,
-      in: () => q, gte: () => q, not: (c) => { if (String(c).startsWith('details->ai')) q._ai = true; return q; },
+      select: () => q, eq: (c, v) => { if (c === 'id') q._id = v; else if (!q._patch) filters.push([c, 'eq', v]); return q; },
+      is: (c, v) => { if (!q._patch) filters.push([c, 'is', v]); return q; }, order: () => q,
+      in: () => q, gte: () => q, lt: (c, v) => { q._stuck = v; return q; }, not: (c) => { if (String(c).startsWith('details->ai')) q._ai = true; return q; },
       limit: () => (tables[name] || q._ai ? Promise.resolve({ data: q._ai ? recentAi : tables[name] }) : q),
       maybeSingle: async () => ({ data: lastRun }),
       insert: (row) => { const r = { id: runs.length + 1, requested_at: new Date(0).toISOString(), status: 'running', ...row }; runs.push(r); q._row = r; return q; },
@@ -21,12 +21,12 @@ function fakeAdmin({ targets, lastRun = null, tables = {}, recentAi = [] }) {
         if (q._patch) { const r = runs.find((x) => x.id === q._id); Object.assign(r, q._patch); return { data: r }; }
         return { data: q._row };
       },
-      then: (res) => { if (q._patch) { const r = runs.find((x) => x.id === q._id); Object.assign(r, q._patch); } res({ data: null }); },
+      then: (res) => { if (q._stuck) { stuck.push({ before: q._stuck, patch: q._patch }); } else if (q._patch) { const r = runs.find((x) => x.id === q._id); Object.assign(r, q._patch); } res({ data: null }); },
     });
     return q;
   };
   const admin = {
-    runs, saved, filters, targetArgs: [],
+    runs, saved, stuck, filters, targetArgs: [],
     from: (name) => table(name),
     rpc: async (name, args) => {
       if (name === 'market_refresh_targets') { admin.targetArgs.push(args); return { data: targets }; }
@@ -107,6 +107,31 @@ test('one refresh at a time per user', async () => {
   await assert.rejects(refresh({ userId: 'u1', admin: fakeAdmin({ targets, lastRun: recent }), quotes: worker(), emit: () => {} }), (e) => e.status === 429);
   const running = { id: 9, status: 'running', requested_at: new Date(Date.now() - 30_000).toISOString() };
   await assert.rejects(refresh({ userId: 'u1', admin: fakeAdmin({ targets, lastRun: running }), quotes: worker(), emit: () => {} }), /already running/);
+});
+
+test('a failing manager site is asked once more, only while its fund is behind', async () => {
+  const now = Date.parse('2026-12-28T21:45:00Z'); // 29 Dec, 02:45 PKT
+  const fund = (nav_date) => [{ amc: UBL, mufapName: 'Al Ameen Islamic Cash Fund', mufapCategory: 'Shariah Compliant Money Market', published: { nav_date } }];
+  const failed = { status: 'unavailable', managers: [{ amc: UBL, status: 'unavailable', http: 522 }], funds: [] };
+  let asked = 0;
+  const up = async () => { asked += 1; return { status: 'ok', managers: [{ amc: UBL, status: 'ok' }], funds: [{ name: 'Al-Ameen Islamic Cash Fund', amc: UBL, validity_date: '2026-12-29', price: 106.57 }] }; };
+  const r = await retryManagers(failed, fund('2026-12-28'), up, now);
+  assert.deepEqual([asked, r.status, r.funds.length, r.managers.map((m) => [m.status, m.retried])], [1, 'ok', 1, [['ok', true]]]);
+  await retryManagers(failed, fund('2026-12-29'), up, now);                                                  // already current
+  await retryManagers({ ...failed, managers: [{ amc: UBL, status: 'blocked' }] }, fund('2026-12-28'), up, now); // a refusal
+  assert.equal(asked, 1);
+  assert.equal(await retryManagers(failed, fund('2026-12-28'), async () => { throw new Error('down'); }, now), failed, 'still down: unchanged');
+  assert.equal(await retryManagers(null, [], up, now), null);
+});
+
+test('runs cut off by the platform are closed, not left running', async () => {
+  const admin = fakeAdmin({ targets });
+  const now = Date.now();
+  await refresh({ userId: 'u1', admin, quotes: worker(), emit: () => {}, now: () => now });
+  assert.equal(admin.stuck.length, 1);
+  assert.equal(admin.stuck[0].patch.status, 'failed');
+  assert.equal(now - Date.parse(admin.stuck[0].before), ABANDONED_MS);
+  assert.equal(admin.runs[0].status, 'ok', 'the new run is untouched');
 });
 
 test('nothing held: nothing fetched, an empty run', async () => {

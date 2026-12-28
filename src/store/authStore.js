@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase';
 import { forgetUserData } from '../lib/queryClient';
 import { signOutNotice } from '../lib/session/policy';
 import { assertNotPwned } from '../lib/auth/pwnedPassword';
+import { SERVER_BUSY, within } from '../lib/auth/serverBusy';
 
 /**
  * Why the user was signed out, for the sign-in page (shared by all tabs through localStorage). 'manual' = the user
@@ -109,10 +110,10 @@ export const useAuthStore = create((set) => ({
 
   signIn: async (email, password) => {
     const normalizedEmail = String(email || '').trim().toLowerCase();
-    const { data, error } = await supabase.auth.signInWithPassword({
+    const { data, error } = await within(supabase.auth.signInWithPassword({
       email: normalizedEmail,
       password,
-    });
+    }));
     if (error) throw error;
     return data;
   },
@@ -123,11 +124,11 @@ export const useAuthStore = create((set) => ({
    * messages are already safe to show (identical for unknown name / wrong password).
    */
   signInWithUsername: async (username, password) => {
-    const { data, error } = await supabase.functions.invoke('username-login', {
+    const { data, error } = await within(supabase.functions.invoke('username-login', {
       body: { username: String(username || '').trim().toLowerCase(), password },
-    });
+    }));
     if (error) {
-      let message = 'Sign-in is unavailable right now. Try your email instead.';
+      let message = SERVER_BUSY;
       try { message = (await error.context.json()).error || message; } catch { /* network error: keep the default */ }
       throw Object.assign(new Error(message), { friendly: true });
     }

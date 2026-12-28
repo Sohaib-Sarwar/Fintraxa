@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef, useSyncExternalStore } from 'react';
-import { Box, Button, Typography, Alert, CircularProgress, IconButton, InputBase, useMediaQuery } from '@mui/material';
+import { Box, Button, Typography, CircularProgress, IconButton, InputBase, useMediaQuery } from '@mui/material';
 import { User, Eye, EyeOff, Mail, Download, Share, X, ArrowRight, ArrowLeft } from 'lucide-react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useAuthStore, peekSignOutNotice, clearSignOutReason } from '../../store/authStore';
+import { SERVER_BUSY, isServerBusy } from '../../lib/auth/serverBusy';
 
 /* Backdrop: one of several night, sea, space and leaf photos (Unsplash, free
    to use), picked at random on each visit: see ./backdrops.js and
@@ -32,21 +33,22 @@ const sweep = (fill, ink) => ({
 });
 const SLIDE_S = 0.7;
 
-const getFriendlyAuthError = (error, isSignUp) => {
+const getFriendlyAuthError = (error) => {
+  if (isServerBusy(error)) return SERVER_BUSY; // nothing wrong with the details
   const raw = (error?.message || '').toLowerCase();
-  if (!raw) return isSignUp ? 'Could not create the account. Try again.' : 'Could not sign in. Try again.';
+  if (!raw) return 'Please try again.';
   if (raw.includes('invalid login credentials')) return 'Incorrect email or password.';
-  if (raw.includes('email not confirmed')) return 'Verify your email before signing in.';
-  if (raw.includes('user already registered') || raw.includes('already been registered')) return 'This email already has an account. Sign in instead.';
+  if (raw.includes('email not confirmed')) return 'Please verify your email first.';
+  if (raw.includes('user already registered') || raw.includes('already been registered')) return 'This email is already registered.';
   if (raw.includes('password') && (raw.includes('weak') || raw.includes('least'))) return 'Password is too weak. Use at least 6 characters.';
   if (raw.includes('invalid email') || raw.includes('unable to validate email')) return 'Enter a valid email address.';
-  if (raw.includes('too many requests') || raw.includes('rate limit')) return 'Too many attempts. Wait a moment and try again.';
+  if (raw.includes('too many requests') || raw.includes('rate limit')) return 'Too many attempts. Please wait a minute.';
   if (raw.includes('network') || raw.includes('fetch')) {
     return typeof navigator !== 'undefined' && navigator.onLine === false
-      ? 'You appear to be offline. Check your connection.'
-      : 'Cannot reach the sign-in server. Check your connection and try again.';
+      ? 'No internet connection.'
+      : SERVER_BUSY;
   }
-  return isSignUp ? 'Account creation failed. Check your details and try again.' : 'Sign in failed. Check your details and try again.';
+  return 'Please try again.';
 };
 
 /** An underlined field, like the reference: text on a single line, the line turns green on focus. */
@@ -94,7 +96,6 @@ export default function AuthPage({ mode }) {
   const [showPw, setShowPw] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
   // { title, text, session? } shown as a glass notification; opens with why the user was signed out, if it wasn't
   // their choice (idle, 12-hour limit, ended on the server).
   const [success, setSuccess] = useState(() => peekSignOutNotice());
@@ -133,9 +134,12 @@ export default function AuthPage({ mode }) {
     return next;
   };
 
+  /** A failure, in the same notification as every other notice (owner, 2026-12-29: brief, formal, system style). */
+  const fail = (title, text) => setSuccess({ title, text, error: true });
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setError(''); setSuccess(null); setFieldErrors({});
+    setSuccess(null); setFieldErrors({});
     const next = validateForm();
     if (Object.keys(next).length) { setFieldErrors(next); return; }
     setLoading(true);
@@ -152,7 +156,7 @@ export default function AuthPage({ mode }) {
       }
     } catch (err) {
       console.error('[Fintraxa Auth]', err?.message || err);
-      setError(err?.friendly ? err.message : getFriendlyAuthError(err, isSignUp));
+      fail(isSignUp ? 'Account not created' : 'Sign-in failed', err?.friendly ? err.message : getFriendlyAuthError(err));
     } finally { setLoading(false); }
   };
 
@@ -160,19 +164,19 @@ export default function AuthPage({ mode }) {
      message does not say which: "no account found" would leak who is registered. */
   const handleForgotPassword = async () => {
     const em = email.trim().toLowerCase();
-    setError(''); setSuccess(null);
+    setSuccess(null);
     if (!em || !/\S+@\S+\.\S+/.test(em)) { setFieldErrors({ email: 'Enter your email first, then tap Forgot password' }); return; }
     setResetting(true);
     try { await resetPassword(em); setSuccess({ title: 'Check your inbox', text: 'If that email has an account, a reset link is on its way.' }); } catch (err) {
       console.error('[Fintraxa Auth] reset', err?.message || err);
-      setError('Could not send the reset email. Try again shortly.');
+      fail('Reset email not sent', 'Please try again shortly.');
     } finally { setResetting(false); }
   };
 
   const switchTo = (up) => {
     if (up === isSignUp) return;
     setIsSignUp(up);
-    setError(''); setSuccess(null); setFieldErrors({});
+    setSuccess(null); setFieldErrors({});
     setPassword(''); setShowPw(false); setConfirmPassword(''); setShowConfirmPw(false);
   };
   const clearField = (k) => setFieldErrors((prev) => (prev[k] ? { ...prev, [k]: '' } : prev));
@@ -190,25 +194,12 @@ export default function AuthPage({ mode }) {
     </Box>
   ) : null;
 
-  const notices = (
-    <Box role="status" aria-live="polite">
-      <AnimatePresence>
-        {error && (
-          <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
-            <Alert severity="error" sx={{ mb: 2, borderRadius: 2, bgcolor: 'rgba(239,68,68,0.14)', color: '#fca5a5', border: '1px solid rgba(239,68,68,0.3)', fontSize: '0.76rem', '& .MuiAlert-icon': { color: '#fca5a5' } }}>{error}</Alert>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </Box>
-  );
-
   /** One form; `up` picks sign-up or sign-in fields. */
   const form = (up) => (
     <Box component="form" onSubmit={handleSubmit} noValidate sx={{ width: '100%', maxWidth: 320 }}>
       <Typography component="h1" sx={{ fontSize: '1.55rem', fontWeight: 750, color: '#fff', letterSpacing: '-0.02em', mb: 2.5 }}>
         {up ? 'Sign up' : 'Sign in'}
       </Typography>
-      {notices}
       {up && (
         <Field placeholder="Your name" value={fullName} autoComplete="name" icon={<User size={16} />} error={fieldErrors.fullName}
           onChange={(e) => { setFullName(e.target.value); clearField('fullName'); }} inputProps={{ 'aria-label': 'Your name' }} />
@@ -385,7 +376,7 @@ function GlassNotice({ notice, onClose }) {
   return (
     <AnimatePresence>
       {notice && (
-        <motion.div role="status" aria-live="polite"
+        <motion.div role={notice.error ? 'alert' : 'status'} aria-live={notice.error ? 'assertive' : 'polite'}
           initial={reduce ? { opacity: 0 } : { opacity: 0, y: -24, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={reduce ? { opacity: 0 } : { opacity: 0, y: -16 }} transition={{ type: 'spring', stiffness: 380, damping: 30 }}
           style={{ position: 'fixed', top: 'calc(env(safe-area-inset-top, 0px) + 20px)', left: 0, right: 0, margin: '0 auto', width: 'min(400px, calc(100vw - 32px))', zIndex: 50 }}>
@@ -395,9 +386,9 @@ function GlassNotice({ notice, onClose }) {
             backdropFilter: 'blur(22px) saturate(160%)', WebkitBackdropFilter: 'blur(22px) saturate(160%)',
             border: '1px solid rgba(255,255,255,0.22)', boxShadow: '0 20px 50px -20px rgba(0,0,0,0.7), inset 0 1px 0 rgba(255,255,255,0.25)',
           }}>
-            <Box sx={{ width: 36, height: 36, borderRadius: '50%', display: 'grid', placeItems: 'center', bgcolor: 'rgba(255,255,255,0.14)', flexShrink: 0 }}>
+            <Box sx={{ width: 36, height: 36, borderRadius: '50%', display: 'grid', placeItems: 'center', bgcolor: notice.error ? 'rgba(255,59,48,0.9)' : 'rgba(255,255,255,0.14)', flexShrink: 0 }}>
               <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden>
-                <motion.path d="M5 12.5 L10 17.5 L19 7.5" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"
+                <motion.path d={notice.error ? 'M12 6 L12 13 M12 17.5 L12 17.6' : 'M5 12.5 L10 17.5 L19 7.5'} fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"
                   initial={{ pathLength: reduce ? 1 : 0 }} animate={{ pathLength: 1 }} transition={{ duration: 0.45, delay: 0.15, ease: 'easeOut' }} />
               </svg>
             </Box>

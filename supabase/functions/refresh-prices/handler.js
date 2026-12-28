@@ -35,6 +35,7 @@ import { PHONE_PAGES, matchPhonePage } from './phonePage.js';
 import { aiFallback, expectedPsxDay, expectedNavDay, AI_COOLDOWN_MS, AI_LIVE_COOLDOWN_MS } from './aiFallback.js';
 
 export const STALE_RUN_MS = 2 * 60_000;    // a "running" row older than this was abandoned
+export const ABANDONED_MS = 5 * 60_000;    // past the platform's own time limit: that run is over
 export const MIN_GAP_MS = 20_000;          // one refresh per user per 20 s
 // 15 per worker call (its cap is 40): a symbol may need its page, a retry and /etf/, plus one /screener, and
 // Cloudflare allows 50 subrequests per call (2026-11-22). Calls run in parallel, so smaller batches cost no time.
@@ -110,6 +111,24 @@ async function batched(quotes, list, body, key) {
 }
 
 /**
+ * A manager's site that failed (UBL answers 502 / 522 on and off, 2026-12-29) is asked once more, only when one of its
+ * held funds is still behind the day its price should be for. A refusal ("blocked") is never retried.
+ */
+export async function retryManagers(r, funds, quotes, nowMs) {
+  const down = new Set((r?.managers ?? []).filter((m) => m.status === 'unavailable').map((m) => m.amc));
+  const behind = funds.filter((f) => down.has(f.amc) && (f.published?.nav_date ?? '') < expectedNavDay(nowMs, f.mufapCategory, f.mufapName));
+  if (!behind.length) return r;
+  const again = await batched(quotes, behind.map((f) => ({ name: f.mufapName, amc: f.amc })), { source: 'amc' }, 'funds').catch(() => null);
+  const back = new Set((again?.managers ?? []).filter((m) => m.status === 'ok').map((m) => m.amc));
+  if (!back.size) return r;
+  return {
+    ...r, status: 'ok',
+    funds: [...(r.funds ?? []), ...(again.funds ?? [])],
+    managers: [...r.managers.filter((m) => !back.has(m.amc)), ...again.managers.filter((m) => back.has(m.amc)).map((m) => ({ ...m, retried: true }))],
+  };
+}
+
+/**
  * deps: { userId (null = everyone's holdings, the scheduled run), admin (service-role client),
  *         quotes(body) → Promise<json>, emit(event), now(),
  *         mufapIndex() → Promise<Map<slug, { fund_name, category, amc, nav, repurchase_price, validity_date }>>,
@@ -143,6 +162,14 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
       throw err;
     }
   }
+
+  // Runs cut off by the platform or a stalled database stay "running" for ever: close this caller's (writes only then).
+  try {
+    let stuck = admin.from('market_refresh_runs').update({ status: 'failed', finished_at: new Date(now()).toISOString(), details: { error: 'The refresh was interrupted.' } })
+      .eq('status', 'running').lt('requested_at', new Date(now() - ABANDONED_MS).toISOString());
+    stuck = scheduled ? stuck.is('user_id', null) : stuck.eq('user_id', userId);
+    await stuck;
+  } catch { /* tidying up never stops a refresh */ }
 
   const { data: run, error: runErr } = await admin.from('market_refresh_runs')
     .insert({ user_id: userId, kind: scheduled ? 'scheduled' : 'user' }).select('id, requested_at').single();
@@ -201,7 +228,10 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
       emit({ type: 'source', source: `mufap_tab${n}`, ...step(`mufap_tab${n}`, tF, { status: r.status, matched: (r.funds ?? []).length }), status: r.status, error: r.error ?? null });
       return r;
     });
-    const amcJob = batched(quotes, managed.filter((f) => !READ_VIA_AI[f.amc]), { source: 'amc' }, 'funds').then((r) => {
+    const amcJob = (async () => {
+      const r = await batched(quotes, managed.filter((f) => !READ_VIA_AI[f.amc]), { source: 'amc' }, 'funds');
+      return retryManagers(r, funds, quotes, now());
+    })().then((r) => {
       if (!r) return null;
       emit({ type: 'source', source: 'amc', ...step('amc', tF, { status: r.status, matched: (r.funds ?? []).length, requested: managed.length }), status: r.status, managers: r.managers ?? [] });
       return r;
@@ -296,7 +326,9 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
       psx_requested: symbols.length, psx_updated: new Set(psxRows.map((r) => r.symbol)).size,
       mufap_requested: funds.length, mufap_updated: funds.filter((f) => savedIds.has(f.id)).length, details,
     };
-    const { data: row } = await admin.from('market_refresh_runs').update(finished).eq('id', run.id).select('*').single();
+    const close = () => admin.from('market_refresh_runs').update(finished).eq('id', run.id).select('*').single();
+    let { data: row, error: cErr } = await close();
+    if (cErr) ({ data: row, error: cErr } = await close()); // the prices are saved; the row must not stay "running"
     emit({ type: 'done', run: row ?? { id: run.id, ...finished } });
     return row ?? { id: run.id, ...finished };
   } catch (error) {

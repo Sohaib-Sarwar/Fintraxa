@@ -7,6 +7,7 @@
 import { isAuthRetryableFetchError, type Session, type User } from '@supabase/supabase-js';
 import { Platform } from 'react-native';
 import { create } from 'zustand';
+import { SERVER_BUSY, isServerBusy, within } from '@core/auth/serverBusy.js';
 import { autoLockAction, signOutNotice } from '@core/session/policy.js';
 import { env } from './env';
 import { assertNotPwned } from './pwnedPassword';
@@ -110,12 +111,13 @@ const looksLikeEmail = (s: string) => /@/.test(s);
 export function authMessage(e: unknown): string {
   const err = e as { message?: string; status?: number; friendly?: boolean };
   if (err?.friendly && err.message) return err.message;
+  if (isServerBusy(err)) return SERVER_BUSY; // nothing wrong with the details
   const m = String(err?.message ?? '');
-  if (/invalid login credentials/i.test(m)) return 'That email and password don’t match. Try again or reset your password.';
-  if (/email not confirmed/i.test(m)) return 'Confirm your email first — we sent you a link when you signed up.';
-  if (/network|fetch|timed? ?out/i.test(m)) return 'No connection. Check your internet and try again.';
-  if (/rate limit|too many/i.test(m)) return 'Too many attempts. Wait a minute and try again.';
-  if (/already registered|already exists/i.test(m)) return 'An account with this email already exists. Sign in instead.';
+  if (/invalid login credentials/i.test(m)) return 'Incorrect email or password.';
+  if (/email not confirmed/i.test(m)) return 'Please verify your email first.';
+  if (/network|fetch|timed? ?out/i.test(m)) return 'No internet connection.';
+  if (/rate limit|too many/i.test(m)) return 'Too many attempts. Please wait a minute.';
+  if (/already registered|already exists/i.test(m)) return 'This email is already registered.';
   if (/password should be|weak password/i.test(m)) return 'Choose a stronger password: at least 8 characters.';
   return 'Something went wrong. Please try again.';
 }
@@ -123,13 +125,13 @@ export function authMessage(e: unknown): string {
 export async function signIn(identifier: string, password: string) {
   const id = identifier.trim();
   if (looksLikeEmail(id)) {
-    const { error } = await supabase.auth.signInWithPassword({ email: id.toLowerCase(), password });
+    const { error } = await within(supabase.auth.signInWithPassword({ email: id.toLowerCase(), password }));
     if (error) throw error;
     return;
   }
-  const { data, error } = await supabase.functions.invoke('username-login', { body: { username: id.toLowerCase(), password } });
+  const { data, error } = await within(supabase.functions.invoke('username-login', { body: { username: id.toLowerCase(), password } }));
   if (error) {
-    let message = 'Sign-in is unavailable right now. Try your email instead.';
+    let message: string = SERVER_BUSY;
     try { message = (await (error as { context?: Response }).context?.json())?.error || message; } catch { /* network: keep default */ }
     throw Object.assign(new Error(message), { friendly: true });
   }
