@@ -10,7 +10,7 @@ import { BlurTargetView } from 'expo-blur';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { Dimensions, Keyboard, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Dimensions, Keyboard, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { GestureDetector, useCompetingGestures, useLongPressGesture, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
   Easing, FadeIn, FadeInDown, FadeOut, FadeOutUp, interpolate, Extrapolation, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming,
@@ -23,6 +23,7 @@ import { haptic } from '@/lib/haptics';
 import { GlassSheet } from '@/ui/GlassSheet';
 import { Check, ChevronUp, Eye, EyeOff, Lock, Mail, User, X } from '@/ui/icons';
 import { SheetFrame } from '@/ui/SheetFrame';
+import { systemNotice } from '@/ui/systemNotice';
 import { Text } from '@/ui/Text';
 import { font, space } from '@/ui/tokens';
 import { useCurtain } from '@/features/session/SignInCurtain';
@@ -108,7 +109,12 @@ export function AuthScreen({ initial = 'in' }: { initial?: Mode }) {
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [errors, setErrors] = useState<Errors>({});
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorText] = useState<string | null>(null);
+  /** A failed sign-in / sign-up: Android's own system toast (owner, 2026-12-29); the web app at /m keeps the line in the sheet. */
+  const setError = (text: string | null) => {
+    if (text && Platform.OS === 'android') systemNotice(text);
+    else setErrorText(text);
+  };
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<NoticeMsg | null>(() => {
     const n = useAuth.getState().notice;

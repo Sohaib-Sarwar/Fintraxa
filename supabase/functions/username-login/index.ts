@@ -9,11 +9,11 @@
 // username in fx_private.login_attempts: five in 15 minutes lock that username
 // for a while (all requests reach Auth from this function's address, so Auth's
 // own per-IP limits cannot do this job). Deployed with verify_jwt = false: it
-// is the sign-in itself.
+// is the sign-in itself. A server failure is a 503, never a failed attempt (login.js).
 import { createClient } from 'npm:@supabase/supabase-js@2.98.0';
+import { GENERIC, usernameLogin } from './login.js';
 
 const ALLOWED_ORIGINS = (Deno.env.get('FX_ALLOWED_ORIGINS') ?? Deno.env.get('MF_ALLOWED_ORIGINS') ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-const GENERIC = 'Incorrect username or password';
 const USERNAME = /^[a-z0-9][a-z0-9._]{1,22}[a-z0-9]$/;
 
 function cors(origin: string | null) {
@@ -50,24 +50,22 @@ Deno.serve(async (req) => {
   if (!username || !password) return reply({ error: 'Enter your username and password' }, 400);
   if (!USERNAME.test(username) || password.length > 200) return reply({ error: GENERIC }, 401);
 
+  // Bounded, so a stalled database gives an answer instead of a spinner (worst case 8 + 8 + 15 s).
+  const bounded = (ms: number) => ({
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, signal: AbortSignal.timeout(ms) }) },
+  });
   const url = Deno.env.get('SUPABASE_URL')!;
-  const admin = createClient(url, key('SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_SECRET_KEYS'), { auth: { persistSession: false, autoRefreshToken: false } });
-  const record = (ok: boolean) => admin.rpc('username_login_record', { p_username: username, p_ok: ok });
+  const admin = createClient(url, key('SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_SECRET_KEYS'), bounded(8_000));
+  const anon = createClient(url, key('SUPABASE_ANON_KEY', 'SUPABASE_PUBLISHABLE_KEYS'), bounded(15_000));
 
-  try {
-    const { data: check, error } = await admin.rpc('username_login_check', { p_username: username });
-    if (error) throw error;
-    if (check?.locked) return reply({ error: 'Too many attempts. Try again in 15 minutes, or sign in with your email.' }, 429);
-    if (!check?.email) { await record(false); return reply({ error: GENERIC }, 401); }
-
-    const anon = createClient(url, key('SUPABASE_ANON_KEY', 'SUPABASE_PUBLISHABLE_KEYS'), { auth: { persistSession: false, autoRefreshToken: false } });
-    const { data, error: signInError } = await anon.auth.signInWithPassword({ email: check.email, password });
-    if (signInError || !data.session) { await record(false); return reply({ error: GENERIC }, 401); }
-
-    await record(true);
-    return reply({ access_token: data.session.access_token, refresh_token: data.session.refresh_token }, 200);
-  } catch (err) {
-    console.error('[username-login]', err instanceof Error ? err.message : err);
-    return reply({ error: 'Sign-in is unavailable right now. Try your email instead.' }, 500);
-  }
+  const answer = await usernameLogin({
+    check: async () => await admin.rpc('username_login_check', { p_username: username }),
+    signIn: (email: string) => anon.auth.signInWithPassword({ email, password }),
+    record: async (ok: boolean) => await admin.rpc('username_login_record', { p_username: username, p_ok: ok }),
+    // deno-lint-ignore no-explicit-any
+    background: (work: Promise<unknown>) => (globalThis as any).EdgeRuntime?.waitUntil(work),
+    log: (where: string, message: string) => console.error('[username-login]', where, message),
+  });
+  return reply(answer.body, answer.status);
 });

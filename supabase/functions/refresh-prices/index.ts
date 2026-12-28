@@ -14,6 +14,7 @@ import { readerPrompt } from './amcReader.js';
 
 const QUOTES_URL = Deno.env.get('MARKET_QUOTES_URL') ?? 'https://pk-finance-cron.pk-microservice.workers.dev/v1/quotes';
 const FUNDS_URL = Deno.env.get('MARKET_FUNDS_URL') ?? 'https://nirkh.vercel.app/api/mufap/funds.json';
+const SERVER_BUSY = 'Server not responding. Please try again shortly.';
 const ALLOWED_ORIGINS = (Deno.env.get('MF_ALLOWED_ORIGINS') ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
 function cors(origin: string | null) {
@@ -155,13 +156,21 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return new Response(JSON.stringify({ error: 'Method not allowed' }), { status: 405, headers: { ...base, 'Content-Type': 'application/json' } });
 
   const url = Deno.env.get('SUPABASE_URL')!;
-  const admin = createClient(url, key('SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_SECRET_KEYS'), { auth: { persistSession: false, autoRefreshToken: false } });
+  // Every database call is bounded: a stalled database fails the run with a reason instead of leaving it hanging.
+  const bounded = (input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(30_000) });
+  const admin = createClient(url, key('SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_SECRET_KEYS'), { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch: bounded } });
   const jsonHeaders = { ...base, 'Content-Type': 'application/json' };
 
   // ── scheduled: everyone's holdings ──
   const cronSecret = req.headers.get('x-cron-secret');
   if (cronSecret) {
-    const { data: ok } = await admin.rpc('snapshot_verify_cron_secret', { p_secret: cronSecret });
+    const verify = async () => await admin.rpc('snapshot_verify_cron_secret', { p_secret: cronSecret });
+    let { data: ok, error: vErr } = await verify();
+    if (vErr) ({ data: ok, error: vErr } = await verify());
+    if (vErr) {
+      console.error('[refresh-prices] scheduled run: database unavailable', vErr.message);
+      return new Response(JSON.stringify({ error: SERVER_BUSY }), { status: 503, headers: jsonHeaders });
+    }
     if (ok !== true) return new Response(JSON.stringify({ error: 'Not allowed' }), { status: 401, headers: jsonHeaders });
     // Health check of the AI fallback (operators only: cron secret): read a few given prices through the same checks,
     // save nothing, and show what the model read and from where. Body: { probe: 'ai', stocks: [sym], funds: [{ name, amc, category }] }.
@@ -202,9 +211,13 @@ Deno.serve(async (req) => {
   // ── a signed-in user: their holdings, streamed ──
   const asUser = createClient(url, key('SUPABASE_ANON_KEY', 'SUPABASE_PUBLISHABLE_KEYS'), {
     auth: { persistSession: false, autoRefreshToken: false },
-    global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } },
+    global: { headers: { Authorization: req.headers.get('Authorization') ?? '' }, fetch: bounded },
   });
-  const { data: auth } = await asUser.auth.getUser();
+  const { data: auth, error: authErr } = await asUser.auth.getUser();
+  // The sign-in service not answering is not an expired session.
+  if (!auth?.user && authErr && (!authErr.status || authErr.status >= 500)) {
+    return new Response(JSON.stringify({ error: SERVER_BUSY }), { status: 503, headers: jsonHeaders });
+  }
   if (!auth?.user) return new Response(JSON.stringify({ error: 'Sign in again.' }), { status: 401, headers: jsonHeaders });
 
   // What to refresh (the phone's refresh window): { scope: 'all' | 'psx' | 'funds', live: boolean }. Empty body = all.
@@ -219,10 +232,19 @@ Deno.serve(async (req) => {
   } : null;
 
   const enc = new TextEncoder();
+  // The run belongs to the server, not to the connection: closing the app or losing signal stops the progress lines,
+  // not the refresh (waitUntil keeps it alive to save the prices and close its row).
+  let open = true;
+  let reported = false;
   const stream = new ReadableStream({
-    async start(controller) {
-      const emit = (event: unknown) => controller.enqueue(enc.encode(`${JSON.stringify(event)}\n`));
-      try {
+    cancel() { open = false; },
+    start(controller) {
+      const emit = (event: { type?: string }) => {
+        if (event?.type === 'error') reported = true;
+        if (!open) return;
+        try { controller.enqueue(enc.encode(`${JSON.stringify(event)}\n`)); } catch { open = false; }
+      };
+      const work = (async () => { try {
         // Per request: Google's 429s (shown on the phone) and the user's daily allowance of AI passes.
         const google: GoogleFlags = {};
         const takeAi = async () => {
@@ -238,10 +260,16 @@ Deno.serve(async (req) => {
       } catch (err) {
         const status = (err as { status?: number })?.status;
         if (status === 429) emit({ type: 'busy', message: String((err as Error).message) });
-        // Other errors were already reported by the handler as an `error` event.
+        // The handler reports errors of a started run; one that could not even start is reported here.
+        else {
+          console.error('[refresh-prices] user run', (err as Error)?.message);
+          if (!reported) emit({ type: 'error', message: SERVER_BUSY } as { type: string });
+        }
       } finally {
-        controller.close();
-      }
+        if (open) { open = false; try { controller.close(); } catch { /* already gone */ } }
+      } })();
+      // deno-lint-ignore no-explicit-any
+      (globalThis as any).EdgeRuntime?.waitUntil(work);
     },
   });
   return new Response(stream, { headers: { ...base, 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' } });

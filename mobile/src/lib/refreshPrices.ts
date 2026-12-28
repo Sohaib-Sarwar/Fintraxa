@@ -82,6 +82,8 @@ export async function refreshMyPrices(onEvent: (e: RefreshEvent) => void, signal
       try { last = JSON.parse(line) as RefreshEvent; onEvent(last); } catch { /* ignore a malformed line */ }
     }
   }
+  // Cut off before an answer (server time limit, lost connection): a failure, not a silent stop.
+  if (!last || !['done', 'error', 'busy'].includes(last.type)) throw new Error('The refresh was cut off. Try again in a minute.');
   return last;
 }
 
