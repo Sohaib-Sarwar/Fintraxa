@@ -1,4 +1,6 @@
 /**
+ * UBL too since 2026-12-30: its site answers only inside Pakistan, where the phone is and our servers are not.
+ *
  * Reads a fund manager's price page in a hidden, 1-pixel web view (owner 2026-12-04: MCB's latest NAV on every
  * refresh). mcbfunds.com shows a Cloudflare "Just a moment" page to every server and script; a phone's own browser
  * gets the page like a person does. Nothing is shown and nothing is bypassed: the page loads with the system web view's
@@ -11,11 +13,10 @@ import { Platform, StyleSheet, View } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import type { ManagerPage } from '@/lib/refreshPrices';
 
-/** The page whose prices the phone reads (the server checks the host too). */
-export const MCB_PRICES_URL = 'https://www.mcbfunds.com/daily-funds-mobile/';
-const WAIT_MS = 15_000;
+const WAIT_MS = 25_000;
 
-// Runs in the page after each load: waits until a dated price list is on the page, then posts one copy back.
+// Runs in the page as it opens and again after each load (UBL's pictures and scripts take ~10 s; its table is there
+// much sooner): waits until the page's text has arrived and a dated price list is on the page, then posts one copy back.
 const COLLECT = `(function () {
   var tries = 0;
   function cells(t) {
@@ -28,18 +29,18 @@ const COLLECT = `(function () {
     var text = document.body ? (document.body.innerText || '') : '';
     var blocked = /just a moment|verify you are human|attention required/i.test(document.title + ' ' + text.slice(0, 300));
     var dated = /\\b\\d{1,2}[-\\/ ](\\d{1,2}|[A-Za-z]{3,9})[-\\/ ,]+\\d{2,4}\\b/.test(text);
-    if (!blocked && dated && /nav/i.test(text)) {
+    if (document.readyState !== 'loading' && !blocked && dated && /nav|redemption price/i.test(text)) {
       var tables = Array.prototype.slice.call(document.querySelectorAll('table'), 0, 40).map(cells);
       window.ReactNativeWebView.postMessage(JSON.stringify({ url: location.href, title: document.title, tables: tables, text: text.slice(0, 150000) }));
       return;
     }
-    if (tries < 40) setTimeout(tick, 400);
+    if (tries < 60) setTimeout(tick, 400);
   }
   tick();
 })(); true;`;
 
 /** Mount while a read is wanted; `onDone` is called exactly once: the page copy, or null (blocked, slow, no web view). */
-export function ManagerPageReader({ url = MCB_PRICES_URL, onDone }: { url?: string; onDone: (page: ManagerPage | null) => void }) {
+export function ManagerPageReader({ url, onDone }: { url: string; onDone: (page: ManagerPage | null) => void }) {
   const done = useRef(false);
   const finish = (page: ManagerPage | null) => { if (!done.current) { done.current = true; onDone(page); } };
   useEffect(() => {
@@ -58,7 +59,7 @@ export function ManagerPageReader({ url = MCB_PRICES_URL, onDone }: { url?: stri
   };
   return (
     <View pointerEvents="none" style={styles.hidden} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <WebView source={{ uri: url }} injectedJavaScript={COLLECT} onMessage={onMessage} onError={() => finish(null)}
+      <WebView source={{ uri: url }} injectedJavaScriptBeforeContentLoaded={COLLECT} injectedJavaScript={COLLECT} onMessage={onMessage} onError={() => finish(null)}
         javaScriptEnabled domStorageEnabled sharedCookiesEnabled setSupportMultipleWindows={false} style={styles.hidden} />
     </View>
   );

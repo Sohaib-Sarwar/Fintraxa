@@ -60,7 +60,11 @@ export function refreshSummary(run) {
     }
   }
   for (const f of d.funds ?? []) {
-    if (f.price > 0 && f.nav_date) {
+    if (f.unreached && f.price > 0) {
+      // The manager's site did not answer and the price on file is behind: not an update.
+      notUpdated.push({ kind: 'fund', name: f.name, code: codeOf(f), amc: f.amc ?? null, short: `${shortAmc(f.amc)} site not responding`,
+        reason: `${shortAmc(f.amc)}’s website did not respond. Last price: ${stampDate(f.nav_date)}.` });
+    } else if (f.price > 0 && f.nav_date) {
       updated.push({ kind: 'fund', name: f.name, code: codeOf(f), amc: f.amc ?? null, price: Number(f.price), dp: 4, date: f.nav_date, source: fundSource(f, d.amc), sourceShort: `${f.source === 'amc' ? shortAmc(f.amc) : 'MUFAP'}${f.via === 'ai' ? ' · AI' : ''}`, priceKind: f.kind === 'repurchase' ? 'Repurchase' : 'NAV' });
     } else {
       notUpdated.push({ kind: 'fund', name: f.name, code: codeOf(f), amc: f.amc ?? null, reason: fundReason(f, d.amc, d.ai), short: 'No new price' });

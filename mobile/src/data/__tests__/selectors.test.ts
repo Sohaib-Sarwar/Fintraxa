@@ -101,23 +101,26 @@ describe('sinceLastLooked', () => {
 });
 
 describe('needsYou', () => {
-  test('review items first, at most three, only for tracked feeds', () => {
-    const health = [
-      { feed: 'psx', latest_data: '2026-11-03', last_success: null, last_error: null, last_error_at: null },
-      { feed: 'mufap', latest_data: '2026-11-03', last_success: null, last_error: null, last_error_at: null },
-    ];
-    const items = needsYou({ pendingReview: 2, health, funds: null, stocks: null, tracks: { funds: false, stocks: true }, now: new Date('2026-11-13T19:00:00+05:00') });
-    expect(items.map((i) => i.key)).toEqual(['review', 'stale-psx']);
+  const now = new Date('2026-12-30T00:50:00+05:00');
+  const fund = (fundName: string, date: string, isOpen = true) => ({ fundName, isOpen, flags: [], price: { date, value: 1 } });
+  const held = (...positions: unknown[]) => ({ positions }) as never;
+  const both = { funds: true, stocks: true };
+
+  test('review items first, then old prices, only of tracked holdings', () => {
+    const items = needsYou({ pendingReview: 2, funds: held(fund('A', '2026-12-01')), stocks: held({ isOpen: true, value: 5, symbol: 'MARI', priceDate: '2026-12-01' }), tracks: { funds: false, stocks: true }, now });
+    expect(items.map((i) => i.notice)).toEqual(['2 statement entries are waiting for review on the web app.', 'MARI: last price 1 Dec. Refresh it in Me.']);
     expect(items[0].title).toBe('2 statement entries to review');
   });
 
+  test('a held fund that is up to date raises nothing, whatever other or sold funds show', () => {
+    expect(needsYou({ pendingReview: 0, funds: held(fund('Al Ameen Islamic Cash Fund', '2026-12-30'), fund('Sold', '2026-11-02', false)), stocks: null, tracks: both, now })).toEqual([]);
+  });
+
   test('each item carries a brief, formal toast line (two lines at most on Android)', () => {
-    const health = [{ feed: 'psx', latest_data: '2026-11-03', last_success: null, last_error: null, last_error_at: null }];
-    const stocks = { positions: [{ isOpen: true, value: null, symbol: 'MARI' }] } as never;
-    const items = needsYou({ pendingReview: 1, health, funds: null, stocks, tracks: { funds: false, stocks: true }, now: new Date('2026-11-13T19:00:00+05:00') });
+    const items = needsYou({ pendingReview: 1, funds: held(fund('Al Ameen Islamic Cash Fund', '2026-12-23'), fund('B', '2026-12-22')), stocks: held({ isOpen: true, value: null, symbol: 'MARI' }), tracks: both, now });
     expect(items.map((i) => i.notice)).toEqual([
       '1 statement entry is waiting for review on the web app.',
-      expect.stringMatching(/^PSX prices are \d+ working days out of date\. Please refresh them in Me\.$/),
+      '2 of your holdings have old prices. Refresh in Me.',
       'No price for MARI yet. Valued at cost.',
     ]);
     for (const i of items) expect(i.notice.length).toBeLessThanOrEqual(80);

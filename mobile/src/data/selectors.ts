@@ -4,11 +4,13 @@
  * it uses decimal.js. Covered by src/data/__tests__/selectors.test.ts.
  */
 import Decimal from 'decimal.js';
-import { staleFeeds, summarize } from './engines';
-import type { Board, Dividend, FeedHealthRow, FundPosition, FundsAnalysis, FundsFeed, Ledger, Snapshot, StocksAnalysis, Txn } from './types';
+import { staleHoldings, summarize } from './engines';
+import type { Board, Dividend, FundPosition, FundsAnalysis, FundsFeed, Ledger, Snapshot, StocksAnalysis, Txn } from './types';
 
 const D = (v: unknown) => new Decimal(String(v ?? 0));
 const r2 = (d: Decimal) => Number(d.toFixed(2));
+/** '2026-12-28' → '28 Dec' */
+const shortDay = (iso: string) => `${Number(iso.slice(8, 10))} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(iso.slice(5, 7)) - 1]}`;
 
 export type Price = { fund_id: string; price: string; date: string; source: string; kind: string; fetched_at?: string | null; seen_at?: string | null };
 
@@ -134,7 +136,7 @@ export type NeedsItem = { key: string; title: string; detail: string; notice: st
 
 /** The single "Needs you" strip (plan §3.6): at most 3 items, most important first. */
 export function needsYou(input: {
-  pendingReview: number; health: FeedHealthRow[] | undefined; funds: FundsAnalysis | null; stocks: StocksAnalysis | null; now?: Date;
+  pendingReview: number; funds: FundsAnalysis | null; stocks: StocksAnalysis | null; now?: Date;
   tracks: { funds: boolean; stocks: boolean };
 }): NeedsItem[] {
   const items: NeedsItem[] = [];
@@ -145,14 +147,17 @@ export function needsYou(input: {
       notice: `${input.pendingReview} statement ${one ? 'entry is' : 'entries are'} waiting for review on the web app.`, tone: 'info',
     });
   }
-  const stale = staleFeeds(input.health ?? [], input.now ?? new Date())
-    .filter((f) => (f.feed === 'psx' && input.tracks.stocks) || (f.feed === 'mufap' && input.tracks.funds));
-  for (const f of stale) {
-    const what = f.feed === 'psx' ? 'PSX prices' : 'Fund NAVs';
-    const days = `${f.behind} working day${f.behind === 1 ? '' : 's'}`;
+  // Only what the user holds, at the price the app values it at; never the state of the whole market list.
+  const stale = staleHoldings({
+    funds: input.tracks.funds ? input.funds?.positions : [], stocks: input.tracks.stocks ? input.stocks?.positions : [],
+  }, input.now ?? new Date());
+  if (stale.length) {
+    const [first] = stale;
+    const one = `${first.name}: last price ${shortDay(first.date)}. Refresh it in Me.`;
     items.push({
-      key: `stale-${f.feed}`, title: `${what} are ${days} behind`, detail: 'Figures use the last published prices. Refresh in Me › Refresh my prices.',
-      notice: `${what} are ${days} out of date. Please refresh them in Me.`, tone: 'warn',
+      key: `stale-${stale.map((h) => `${h.name}@${h.date}`).join(',')}`, title: stale.length === 1 ? `${first.name} price is out of date` : `${stale.length} holdings have old prices`,
+      detail: 'Figures use the last published prices. Refresh in Me › Refresh my prices.',
+      notice: stale.length === 1 && one.length <= 80 ? one : `${stale.length} of your holdings ${stale.length === 1 ? 'has an old price' : 'have old prices'}. Refresh in Me.`, tone: 'warn',
     });
   }
   const unpriced = [

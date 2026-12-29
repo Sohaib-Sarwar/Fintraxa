@@ -19,7 +19,7 @@ import { authMessage, firstName, lockNow, signIn, signOut, signOutEverywhere, us
 import { bioLoginHint, clearBioLogin, saveBioLogin } from '@/lib/bioLogin';
 import { appVersion, env, isExpoGo } from '@/lib/env';
 import { haptic } from '@/lib/haptics';
-import { afterRefresh, holdsMcbFunds, refreshMyPrices, type ManagerPage, type RefreshOptions } from '@/lib/refreshPrices';
+import { afterRefresh, phoneReadUrls, refreshMyPrices, type ManagerPage, type RefreshOptions } from '@/lib/refreshPrices';
 import { useApp, useTracks, type Material, type Tracks } from '@/lib/store';
 import { biometricsAvailable, disableBiometricKey, enableBiometricKey } from '@/lib/vault';
 import { BlackGlass, GLASS_INK, GLASS_INK2, GLASS_LINE } from '@/ui/BlackGlass';
@@ -134,8 +134,8 @@ export default function Me() {
   const [refresh, setRefresh] = useState<{ picking?: boolean; running: boolean; progress: Progress; error?: string; summary?: RefreshSummary | null }>({ running: false, progress: startProgress() });
   // The last choice in the refresh window (both / funds / PSX, live from the official sites), kept while the app runs.
   const [refreshOpts, setRefreshOpts] = useState<RefreshOptions>({ scope: 'all', live: false });
-  const [readingMcb, setReadingMcb] = useState(false);
-  const pageDone = useRef<((p: ManagerPage | null) => void) | null>(null);
+  const [reading, setReading] = useState<string[]>([]);
+  const pageDone = useRef<((url: string | null, p: ManagerPage | null) => void) | null>(null);
   const abort = useRef<AbortController | null>(null);
   const target = useRef<ComponentRef<typeof View>>(null);
 
@@ -168,20 +168,30 @@ export default function Me() {
     abort.current = new AbortController();
     setRefreshOpts(opts);
     setSheet('refresh');
-    // MCB's page stops every server: the phone reads it first, in a hidden web view (APK only; owner 2026-12-04).
-    const readMcb = Platform.OS !== 'web' && opts.scope !== 'psx' && await holdsMcbFunds().catch(() => false);
+    // MCB's and UBL's pages stop every server: the phone reads them first, in hidden web views (APK only).
+    const urls = Platform.OS !== 'web' && opts.scope !== 'psx' ? await phoneReadUrls().catch(() => []) : [];
     setRefresh({ running: true, progress: startProgress(opts.scope) });
     try {
-      let page: ManagerPage | null = null;
-      if (readMcb) {
-        page = await new Promise<ManagerPage | null>((resolve) => { pageDone.current = resolve; setReadingMcb(true); });
-        setReadingMcb(false);
+      const pages: ManagerPage[] = [];
+      if (urls.length) {
+        await new Promise<void>((resolve) => {
+          const left = new Set(urls);
+          // url null = the window was closed: stop waiting for all of them.
+          pageDone.current = (url, p) => {
+            if (p) pages.push(p);
+            if (url) left.delete(url); else left.clear();
+            if (!left.size) resolve();
+          };
+          setReading(urls);
+        });
+        pageDone.current = null;
+        setReading([]);
       }
       // Ticks as each step lands (owner, 2026-11-22: formal animation, no running commentary).
       const last = await refreshMyPrices((e) => {
         setRefresh((s) => ({ ...s, progress: nextProgress(s.progress, e) }));
         if (e.type === 'source' && e.source === 'psx') haptic.tick();
-      }, abort.current.signal, { ...opts, page });
+      }, abort.current.signal, { ...opts, pages });
       if (last?.type === 'done') {
         const summary = refreshSummary(last.run);
         if (summary?.tone === 'ok') haptic.success(); else haptic.warning();
@@ -437,8 +447,8 @@ export default function Me() {
 
       {sheet === 'refresh' ? (
         <GlassSheet blurTarget={target} smoky title={refresh.picking ? 'Refresh prices' : refresh.summary ? 'Price refresh' : 'Refreshing prices'}
-          onClose={() => { abort.current?.abort(); pageDone.current?.(null); pageDone.current = null; setSheet(null); }} maxHeight={0.85}>
-          {readingMcb ? <ManagerPageReader onDone={(p) => { pageDone.current?.(p); pageDone.current = null; }} /> : null}
+          onClose={() => { abort.current?.abort(); pageDone.current?.(null, null); setSheet(null); }} maxHeight={0.85}>
+          {reading.map((url) => <ManagerPageReader key={url} url={url} onDone={(p) => pageDone.current?.(url, p)} />)}
           {refresh.picking ? <RefreshChooser initial={refreshOpts} onStart={runRefresh} /> : (
             <>
               {refresh.summary ? <RefreshReport summary={refresh.summary} /> : <RefreshProgress progress={refresh.progress} error={refresh.error} />}

@@ -31,7 +31,7 @@
  * the progress live. Plain JS, shared with the Node tests (scripts/psx/refresh-prices.test.mjs).
  */
 import { READ_VIA_AI, readManagersViaAi } from './amcReader.js';
-import { PHONE_PAGES, matchPhonePage } from './phonePage.js';
+import { PHONE_PAGES, matchPhonePage, pageFor } from './phonePage.js';
 import { aiFallback, expectedPsxDay, expectedNavDay, AI_COOLDOWN_MS, AI_LIVE_COOLDOWN_MS } from './aiFallback.js';
 
 export const STALE_RUN_MS = 2 * 60_000;    // a "running" row older than this was abandoned
@@ -138,12 +138,12 @@ export async function retryManagers(r, funds, quotes, nowMs) {
  *         scope: 'all' | 'psx' | 'funds' (what to refresh; the phone's refresh window),
  *         live: true = also read EVERY held price from its official page (PSX / the fund manager's site), not only what
  *         is missing or behind; only a newer price is saved,
- *         page: { url, title, tables, text } = a manager's price page as the phone's browser saw it (phonePage.js),
+ *         pages: [{ url, title, tables, text }] = managers' price pages as the phone's browser saw them (phonePage.js),
  *         takeAi() → Promise<{ used, limit } | null>: takes one unit of the user's daily AI allowance (null = used up),
  *         google: { limited, search } set by index.ts when Google answered 429 (shown on the phone) }
  * Returns the finished run row.
  */
-export async function refresh({ userId = null, admin, quotes, emit = () => {}, now = () => Date.now(), mufapIndex = async () => new Map(), generate = null, research = null, scope = 'all', live = false, takeAi = null, google = null, page = null }) {
+export async function refresh({ userId = null, admin, quotes, emit = () => {}, now = () => Date.now(), mufapIndex = async () => new Map(), generate = null, research = null, scope = 'all', live = false, takeAi = null, google = null, pages = [] }) {
   scope = ['psx', 'funds'].includes(scope) ? scope : 'all';
   live = live === true;
   const t0 = now();
@@ -195,12 +195,13 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
     });
     emit({ type: 'holdings', ...step('holdings', tH), psx: symbols, funds: funds.map((f) => f.name) });
 
-    // The phone's own read of a manager's page (MCB: a bot check stops every server reader). Checked; phonePage.js.
+    // The phone's own read of a manager's page (MCB: a bot check, UBL: open only inside Pakistan). Checked; phonePage.js.
     const phone = { rows: [], managers: [] };
-    if (page) {
+    if (pages.length) {
       const tP = now();
       for (const amc of Object.keys(PHONE_PAGES)) {
-        const list = funds.filter((f) => f.amc === amc);
+        const page = pageFor(pages, amc);
+        const list = page ? funds.filter((f) => f.amc === amc) : [];
         if (!list.length) continue;
         const lastP = await lastPrices(admin, list);
         const r = matchPhonePage(page, list.map((f) => ({ id: f.id, name: f.mufapName, alt: f.name, amc, category: f.mufapCategory })), {
@@ -229,8 +230,8 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
       return r;
     });
     const amcJob = (async () => {
-      const r = await batched(quotes, managed.filter((f) => !READ_VIA_AI[f.amc]), { source: 'amc' }, 'funds');
-      return retryManagers(r, funds, quotes, now());
+      const r = await batched(quotes, managed.filter((f) => !READ_VIA_AI[f.amc] && !phoneHas.has(`${fundNorm(f.name)}|${f.amc}`)), { source: 'amc' }, 'funds');
+      return retryManagers(r, funds.filter((f) => !phoneHas.has(`${fundNorm(f.mufapName)}|${f.amc}`)), quotes, now());
     })().then((r) => {
       if (!r) return null;
       emit({ type: 'source', source: 'amc', ...step('amc', tF, { status: r.status, matched: (r.funds ?? []).length, requested: managed.length }), status: r.status, managers: r.managers ?? [] });
@@ -286,6 +287,15 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
     if (sErr) throw sErr;
     step('save', tS, saved);
 
+    await reportStored(admin, fundResults);
+    // Behind, and its manager's site never answered this run: said so in the report, not counted as updated.
+    const sites = [...(amcRes?.managers ?? []), ...phone.managers, ...(aiRes?.managers ?? [])];
+    const silent = (amc) => sites.some((m) => m.amc === amc) && !sites.some((m) => m.amc === amc && m.status === 'ok');
+    funds.forEach((f, i) => {
+      const r = fundResults[i];
+      if (silent(f.amc) && r.nav_date && r.nav_date < expectedNavDay(now(), f.mufapCategory, f.mufapName)) r.unreached = true;
+    });
+
     const mufapStatus = [t1Res?.status, t3Res?.status].filter(Boolean);
     const psxOk = !symbols.length || new Set(psxRows.map((r) => r.symbol)).size === symbols.length;
     const savedIds = new Set(fundRows.map((r) => r.fund_id));
@@ -338,6 +348,24 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
     emit({ type: 'error', message });
     throw error;
   }
+}
+
+/**
+ * A fund whose sources gave an older price than the one already on file (another refresh got it first) is reported at the
+ * price the app shows, not the older one. Changes `results` in place; never fails a run whose prices are saved.
+ */
+async function reportStored(admin, results) {
+  try {
+    if (!results.length) return;
+    const { data } = await admin.from('mf_nav_history').select('fund_id, nav_date, price, price_kind, source, source_ref')
+      .in('fund_id', results.map((r) => r.id)).is('user_id', null).order('nav_date', { ascending: false }).limit(results.length * 8);
+    for (const r of results) {
+      const s = (data ?? []).find((x) => x.fund_id === r.id);
+      if (!s || (r.nav_date && s.nav_date <= r.nav_date)) continue;
+      delete r.status; delete r.via;
+      Object.assign(r, { nav_date: s.nav_date, price: Number(s.price), nav: Number(s.price), kind: s.price_kind, source: s.source, source_url: s.source === 'amc' ? s.source_ref : null, stored: true });
+    }
+  } catch { /* the report keeps what this run read */ }
 }
 
 /**

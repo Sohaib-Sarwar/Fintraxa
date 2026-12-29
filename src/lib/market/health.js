@@ -31,6 +31,22 @@ export function workingDaysBehind(latest, expected) {
   return n;
 }
 
+/**
+ * The user's own open holdings whose price is two or more working days old: what a notice is about, never the state of
+ * the whole market list (owner, 2026-12-30: one fund held, already updated, and still "Fund NAVs are 2 working days out
+ * of date"). `asOf` = the end of the period shown, when it is in the past.
+ * funds / stocks: open positions from the engines. → [{ kind, name, date, behind }], oldest first. Unpriced = not here.
+ */
+export function staleHoldings({ funds = [], stocks = [], asOf = null } = {}, now = new Date()) {
+  const due = expectedSession(now);
+  const expected = asOf && asOf < due ? asOf : due;
+  return [
+    ...(funds ?? []).map((p) => ({ kind: 'fund', open: p.isOpen, name: p.fundName ?? 'Fund', date: p.price?.date ?? null })),
+    ...(stocks ?? []).map((p) => ({ kind: 'stock', open: p.isOpen, name: p.symbol, date: p.priceDate ?? null })),
+  ].filter((h) => h.open && h.date).map(({ open: _open, ...h }) => ({ ...h, date: String(h.date).slice(0, 10), behind: workingDaysBehind(String(h.date).slice(0, 10), expected) }))
+    .filter((h) => h.behind >= 2).sort((a, b) => a.date.localeCompare(b.date));
+}
+
 const NAMES = { psx: 'PSX share prices', mufap: 'Mutual fund NAVs', psx_indices: 'KSE-100 index' };
 
 /**

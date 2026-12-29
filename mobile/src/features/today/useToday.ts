@@ -1,7 +1,7 @@
 import { useIsRestoring } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { useFundsAnalysis, useStocksAnalysis } from '@/data/portfolio';
-import { useFeedHealth, usePendingReview, useProfile, useSnapshots, useTransactions, useUid } from '@/data/queries';
+import { usePendingReview, useProfile, useSnapshots, useTransactions, useUid } from '@/data/queries';
 import { holdingsPoints, needsYou, sinceLastLooked, todayFigures, type SinceItem } from '@/data/selectors';
 import { ALL_TIME_START, addMonths, monthOf, monthRange, todayIso } from '@/lib/dates';
 import { useApp, useTracks, type LastSeen } from '@/lib/store';
@@ -17,7 +17,6 @@ export function useToday() {
   const txns = useTransactions();
   const snaps = useSnapshots();
   const pending = usePendingReview();
-  const health = useFeedHealth();
   const profile = useProfile();
 
   const figures = useMemo(() => todayFigures({
@@ -30,8 +29,8 @@ export function useToday() {
   }), [snaps.data, today, figures.worth, figures.invested]);
 
   const needs = useMemo(() => needsYou({
-    pendingReview: pending.data ?? 0, health: health.data, funds: funds.analysis, stocks: stocks.analysis, tracks,
-  }), [pending.data, health.data, funds.analysis, stocks.analysis, tracks]);
+    pendingReview: pending.data ?? 0, funds: funds.analysis, stocks: stocks.analysis, tracks,
+  }), [pending.data, funds.analysis, stocks.analysis, tracks]);
 
   // "Since you last looked": compare with the mark saved on the previous visit, then save a new one.
   // Read once per mount: the mark from the previous visit (a new one is saved below).
@@ -66,6 +65,6 @@ export function useToday() {
     hasAnything, loading,
     error: !funds.analysis && !txns.data ? (funds.error ?? txns.error) : null,
     lastMonth: addMonths(monthOf(today), -1),
-    refetch: () => Promise.all([funds.refetch(), stocks.refetch(), txns.refetch(), snaps.refetch(), pending.refetch(), health.refetch()]),
+    refetch: () => Promise.all([funds.refetch(), stocks.refetch(), txns.refetch(), snaps.refetch(), pending.refetch()]),
   };
 }

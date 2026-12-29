@@ -225,11 +225,13 @@ Deno.serve(async (req) => {
   const scope = ['psx', 'funds'].includes(opts?.scope) ? opts.scope : 'all';
   const live = opts?.live === true;
   // A manager's price page as the phone's browser saw it (phonePage.js): kept small, checked in the handler.
-  const p = opts?.page;
-  const page = p && typeof p === 'object' && typeof p.url === 'string' ? {
+  // `pages` (several managers); app versions before 2026-12-30 send one `page`.
+  // deno-lint-ignore no-explicit-any
+  const copy = (p: any) => ({
     url: p.url.slice(0, 300), title: String(p.title ?? '').slice(0, 300), text: String(p.text ?? '').slice(0, 150_000),
     tables: Array.isArray(p.tables) ? p.tables.slice(0, 40).map((t: unknown) => (Array.isArray(t) ? t.slice(0, 400).map((r: unknown) => (Array.isArray(r) ? r.slice(0, 16).map((c: unknown) => String(c ?? '').slice(0, 120)) : [])) : [])) : [],
-  } : null;
+  });
+  const pages = (Array.isArray(opts?.pages) ? opts.pages : [opts?.page]).filter((p: unknown) => !!p && typeof p === 'object' && typeof (p as { url?: unknown }).url === 'string').slice(0, 3).map(copy);
 
   const enc = new TextEncoder();
   // The run belongs to the server, not to the connection: closing the app or losing signal stops the progress lines,
@@ -253,7 +255,7 @@ Deno.serve(async (req) => {
           return used === null ? null : { used, limit: AI_PRICE_LIMIT };
         };
         await refresh({
-          userId: auth.user.id, admin, quotes, emit, mufapIndex, scope, live, takeAi, google, page,
+          userId: auth.user.id, admin, quotes, emit, mufapIndex, scope, live, takeAi, google, pages,
           generate: aiReader ? (p: string) => generate(p, google) : null,
           research: aiResearch ? (p: string) => research(p, google) : null,
         });

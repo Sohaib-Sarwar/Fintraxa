@@ -1,7 +1,7 @@
 // Stale market data warning (src/lib/market/health.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { expectedSession, workingDaysBehind, staleFeeds } from '../../src/lib/market/health.js';
+import { expectedSession, workingDaysBehind, staleFeeds, staleHoldings } from '../../src/lib/market/health.js';
 
 const at = (pkt) => new Date(Date.parse(`${pkt}+05:00`)); // a moment in Pakistan time
 
@@ -24,4 +24,12 @@ test('working days behind skip weekends; one day behind is tolerated (holiday), 
   assert.deepEqual(staleFeeds(rows, at('2026-11-10T10:00:00')).map((f) => [f.feed, f.behind, f.error]), [
     ['mufap', 3, 'HTTP 503'], ['psx_indices', Infinity, null],
   ]); // psx is 1 behind on Tuesday (Monday not in yet): fine
+});
+
+test('old prices are judged on what is held, at the end of the period shown', () => {
+  const f = (fundName, date, isOpen = true) => ({ fundName, isOpen, price: date && { date } });
+  const now = at('2026-12-30T00:50:00');
+  assert.deepEqual(staleHoldings({ funds: [f('A', '2026-12-30'), f('Sold', '2026-11-02', false), f('Unpriced', null)] }, now), []);
+  assert.deepEqual(staleHoldings({ funds: [f('B', '2026-12-24')], stocks: [{ symbol: 'FFC', isOpen: true, priceDate: '2026-12-23T15:49:00' }] }, now).map((h) => [h.name, h.date, h.behind]), [['FFC', '2026-12-23', 3], ['B', '2026-12-24', 2]]);
+  assert.deepEqual(staleHoldings({ funds: [f('C', '2026-06-30')], asOf: '2026-06-30' }, now), []);
 });
