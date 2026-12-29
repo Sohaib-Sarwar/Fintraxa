@@ -7,7 +7,7 @@ import { fetch } from 'expo/fetch';
 import { utf8Decode } from './crypto';
 import { env } from './env';
 import { requestSnapshotRun } from '@/data/queries';
-import { mcbHeld } from './mcbHeld';
+import { heldCodes, PHONE_PAGE_URLS, type HeldRow } from './phoneManagers';
 import { supabase } from './supabase';
 
 export type RefreshEvent =
@@ -25,13 +25,13 @@ export type RefreshOptions = { scope: RefreshScope; live: boolean };
 export type ManagerPage = { url: string; title?: string; tables?: string[][][]; text?: string };
 
 /**
- * Does this user hold units in an MCB / Alhamra fund now? Then the phone reads MCB's page before refreshing.
+ * The managers whose own page the phone reads before refreshing: those of these the user holds units with now.
  * Same rule as the server's market_refresh_targets: a position (account, fund, unit class) above 0.01 units.
  */
-export async function holdsMcbFunds(): Promise<boolean> {
+export async function phoneReadUrls(): Promise<string[]> {
   const { data } = await supabase.from('mf_ledger_entries').select('account_id, fund_id, unit_class, unit_delta, mf_funds!inner(mf_amcs!inner(code))')
-    .eq('mf_funds.mf_amcs.code', 'mcb');
-  return mcbHeld((data ?? []) as { account_id: string; fund_id: string; unit_class: string | null; unit_delta: number | string | null }[]);
+    .in('mf_funds.mf_amcs.code', Object.keys(PHONE_PAGE_URLS));
+  return heldCodes((data ?? []) as unknown as HeldRow[]).map((code) => PHONE_PAGE_URLS[code]).filter(Boolean);
 }
 
 /** AI price reads a user gets per Pakistan day (refresh-prices AI_PRICE_LIMIT; counted in ai_usage, action 'prices'). */
@@ -56,7 +56,7 @@ export async function fetchAiPriceUsage(now = Date.now()): Promise<AiPriceUsage>
   return { used: Number(u.data?.calls ?? 0), limit: AI_PRICE_LIMIT, googleBusy: !!google?.limited };
 }
 
-export async function refreshMyPrices(onEvent: (e: RefreshEvent) => void, signal?: AbortSignal, opts: RefreshOptions & { page?: ManagerPage | null } = { scope: 'all', live: false }): Promise<RefreshEvent | null> {
+export async function refreshMyPrices(onEvent: (e: RefreshEvent) => void, signal?: AbortSignal, opts: RefreshOptions & { pages?: ManagerPage[] } = { scope: 'all', live: false }): Promise<RefreshEvent | null> {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session) throw new Error('Sign in again to refresh prices.');
   const res = await fetch(`${env.supabaseUrl}/functions/v1/refresh-prices`, {

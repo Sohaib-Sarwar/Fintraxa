@@ -80,7 +80,7 @@ export default function PSXDashboard() {
   return (
     <FitPage>
       {title}
-      <MarketDataNotice feeds={['psx', 'psx_indices']} />
+      <MarketDataNotice stocks={p.positions} asOf={range.end} feeds={['psx_indices']} />
 
       <SummaryCard
         label="Portfolio value"

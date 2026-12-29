@@ -11,7 +11,7 @@ import { addDays, todayIso } from '@/lib/dates';
 import { env } from '@/lib/env';
 import { queryClient } from '@/lib/queryClient';
 import { supabase } from '@/lib/supabase';
-import type { Board, BoardStock, Category, FundsFeed, Ledger, Txn, Trade, Dividend, Snapshot, Profile, Prefs, Release, IndexRow, FeedHealthRow, SavingsAccount } from './types';
+import type { Board, BoardStock, Category, FundsFeed, Ledger, Txn, Trade, Dividend, Snapshot, Profile, Prefs, Release, IndexRow, SavingsAccount } from './types';
 
 export const useUid = () => useAuth((s) => s.user?.id);
 
@@ -351,18 +351,6 @@ export function useIndices() {
     queryFn: async ({ signal }) => {
       const j = await getJson<{ data: IndexRow[]; freshness?: { data_as_of?: string } }>('psx/indices.json', signal);
       return { asOf: j.freshness?.data_as_of ?? null, data: (j.data ?? []).map(({ index_name, current, change, change_pct }) => ({ index_name, current, change, change_pct })) };
-    },
-  });
-}
-
-export function useFeedHealth() {
-  return useQuery({
-    queryKey: ['market', 'health'],
-    staleTime: 30 * 60_000,
-    queryFn: async () => {
-      const { data, error } = await supabase.rpc('market_feed_health');
-      if (error) throw error;
-      return (data ?? []) as FeedHealthRow[];
     },
   });
 }

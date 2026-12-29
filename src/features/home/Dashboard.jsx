@@ -144,7 +144,7 @@ export default function HomeDashboard() {
   return (
     <FitPage>
       {header}
-      <MarketDataNotice feeds={['psx', 'mufap']} />
+      <MarketDataNotice funds={mf.positions} stocks={psx.positions} asOf={range.end} />
 
       <SummaryCard
         label="Net worth"

@@ -68,7 +68,7 @@ export default function MFDashboard() {
   return (
     <FitPage>
       <PageHeader title="Mutual Funds" actions={<AiReviewButton topic="portfolio" />} />
-      <MarketDataNotice feeds={['mufap']} />
+      <MarketDataNotice funds={a.positions} asOf={range.end} />
 
       <SummaryCard
         label="Portfolio value"

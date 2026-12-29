@@ -541,7 +541,7 @@ test('refresh: the phone\'s read of MCB\'s page is saved, and Gemini is not aske
   const generate = async () => { calls += 1; return '{}'; };
   const page = { url: 'https://www.mcbfunds.com/daily-funds-mobile/', title: 'Daily Fund Prices', text: '', tables: [[['Fund Name', 'NAV', 'Date'], ['Alhamra Cash Management Optimizer', '105.2861', '07-Dec-2026']]] };
   const events = [];
-  const run = await refresh({ userId: 'u1', admin, quotes: async () => ({ status: 'blocked', funds: [] }), generate, page, mufapIndex: async () => index, now: fri2230, emit: (e) => events.push(e) });
+  const run = await refresh({ userId: 'u1', admin, quotes: async () => ({ status: 'blocked', funds: [] }), generate, pages: [page], mufapIndex: async () => index, now: fri2230, emit: (e) => events.push(e) });
   assert.equal(calls, 0, 'the phone read it: no Gemini call');
   assert.deepEqual(admin.saved[0].p_funds.map((r) => [r.nav_date, r.price, r.source]), [['2026-12-07', 105.2861, 'amc']]);
   assert.ok(events.some((e) => e.source === 'amc_phone' && e.matched === 1));
@@ -567,4 +567,48 @@ test('phone page: MCB\'s own layout (Fund Name | Date | NAV)', async () => {
   const tables = [[['Fund Name', 'Date', 'NAV'], ['Alhamra Cash Management Optimizer', '07-Dec-2026', '105.2861'], ['Alhamra Islamic Cash Fund', '07-Dec-2026', '101.5']]];
   const r = matchPhonePage({ url: 'https://www.mcbfunds.com/daily-funds-mobile/', title: 'Daily Funds', tables, text: '' }, funds, { today: '2026-12-04', last: new Map([['alhamracashmanagementoptimizer', { price: 105.1965 }]]) });
   assert.deepEqual(r.rows.map((x) => [x.validity_date, x.price]), [['2026-12-07', 105.2861]]);
+});
+
+// ── UBL: open only inside Pakistan (2026-12-30), so the phone reads its page ──
+const uf = { id: 'f1', name: 'Al Ameen Islamic Cash Fund', category: 'Shariah Compliant Money Market', slug: 'al-ameen-islamic-cash-fund', amc_name: UBL };
+const uUrl = 'https://www.ublfunds.com.pk/resources-tools/fund-performance-tools/latest-fund-prices/';
+const uHead = [['Islamic Mutual Fund Schemes', 'Applicable on', 'Offer Price', 'Redemption Price', 'Total Expense ratio'], ['Management Fee', 'Front-end load']];
+const uPage = (date, price) => ({ url: uUrl, title: 'Latest Fund Prices', text: 'UBL Pakistan Enterprise ETF (31-12-2026 - 00:49:35) | UBLPETF: 28.08 INAV',
+  tables: [[...uHead, ['Al-Ameen Islamic Cash Plan - I', '30-Dec-2026', '90', '90', '0.5%'], ['Al-Ameen Islamic Cash Fund', date, '110.5000', price, '1.12%']]] });
+const uNow = () => Date.parse('2026-12-29T19:46:00Z'); // 00:46 on 30 Dec in Pakistan
+const uIndex = async () => new Map([[uf.slug, { fund_name: uf.name, category: uf.category, amc: UBL, nav: 100.1, validity_date: '2026-12-28' }]]);
+const uDown = async (b) => (b.source === 'amc' ? { status: 'unavailable', funds: [], managers: [{ amc: UBL, id: 'ubl', status: 'unavailable', http: 522 }] } : { status: 'blocked', funds: [] });
+
+test("phone page: UBL's redemption price with the date in the fund's own row, never the offer price or the ticker's date", async () => {
+  const { matchPhonePage, pageFor } = await import('../../supabase/functions/refresh-prices/phonePage.js');
+  const funds = [{ name: uf.name, amc: UBL, category: uf.category }];
+  const o = { today: '2026-12-30', last: new Map([['alameenislamiccashfund', { price: 100.1 }]]) };
+  assert.deepEqual(matchPhonePage(uPage('30-Dec-2026', '100.2000'), funds, o).rows.map((r) => [r.validity_date, r.price, r.kind]), [['2026-12-30', 100.2, 'repurchase']]);
+  assert.equal(matchPhonePage(uPage('', '100.2000'), funds, o).rows.length, 0, 'no date in the row: nothing kept');
+  assert.equal(matchPhonePage(uPage('30-Dec-2026', '120'), funds, o).rows.length, 0, 'implausible');
+  assert.equal(pageFor([{ url: 'https://www.mcbfunds.com/x' }, { url: uUrl }], UBL).url, uUrl);
+  assert.equal(pageFor([{ url: 'https://ublfunds.com.pk.evil.example/' }], UBL), null);
+});
+
+test("refresh: UBL's site refuses the server, the phone's copy gives the new price and the server does not ask again", async () => {
+  const admin = fakeAdmin({ targets: { psx: [], funds: [uf] } });
+  let asked = 0;
+  const run = await refresh({ userId: 'u1', admin, quotes: async (b) => { if (b.source === 'amc') asked += 1; return uDown(b); }, pages: [uPage('30-Dec-2026', '100.2000')], mufapIndex: uIndex, now: uNow });
+  assert.equal(asked, 0);
+  assert.deepEqual(admin.saved[0].p_funds.map((r) => [r.nav_date, r.price, r.source, r.kind]), [['2026-12-30', 100.2, 'amc', 'repurchase']]);
+  assert.equal(run.details.funds[0].unreached, undefined);
+});
+
+test('refresh: an old price from a site that did not answer is not called an update', async () => {
+  const { refreshSummary } = await import('../../src/lib/market/refreshSummary.js');
+  const run = await refresh({ userId: 'u1', admin: fakeAdmin({ targets: { psx: [], funds: [uf] } }), quotes: uDown, mufapIndex: uIndex, now: uNow });
+  const s = refreshSummary(run);
+  assert.equal(s.updated.length, 0);
+  assert.equal(s.notUpdated[0].reason, 'UBL’s website did not respond. Last price: 28 Dec 2026.');
+});
+
+test('refresh: a newer price already on file is what the report shows', async () => {
+  const admin = fakeAdmin({ targets: { psx: [], funds: [uf] }, tables: { mf_nav_history: [{ fund_id: 'f1', nav_date: '2026-12-30', price: '100.2', price_kind: 'repurchase', source: 'amc', source_ref: uUrl }] } });
+  const run = await refresh({ userId: 'u1', admin, quotes: uDown, mufapIndex: uIndex, now: uNow });
+  assert.deepEqual([run.details.funds[0].nav_date, run.details.funds[0].price, run.details.funds[0].unreached], ['2026-12-30', 100.2, undefined]);
 });

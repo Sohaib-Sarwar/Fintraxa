@@ -16,9 +16,9 @@ import { refreshSummary as refreshSummaryJs, updatedLine as updatedLineJs, updat
 import { analyzeStocks as analyzeStocksJs, normSymbol as normSymbolJs } from '@core/psx/portfolio.js';
 import { nccplPeriod as nccplPeriodJs, nccplReport as nccplReportJs, taxYearLabel as taxYearLabelJs, taxYearOf as taxYearOfJs } from '@core/psx/nccpl.js';
 import { preferNewerPrices as preferNewerPricesJs } from '@core/psx/livePrices.js';
-import { staleFeeds as staleFeedsJs } from '@core/market/health.js';
+import { staleHoldings as staleHoldingsJs } from '@core/market/health.js';
 import { getStockSector as getStockSectorJs } from '@core/psxSectors.js';
-import type { FeedHealthRow, FundPosition, FundsAnalysis, StockPosition, StocksAnalysis, Txn } from './types';
+import type { FundPosition, FundsAnalysis, StockPosition, StocksAnalysis, Txn } from './types';
 
 // The deliberate typing seam: engines are loose JS, cast once here to the shapes declared below.
 type Loose = (...args: never[]) => unknown;
@@ -67,7 +67,7 @@ export type RefreshSummary = {
 export const refreshSummary = refreshSummaryJs as Loose as (run: unknown) => RefreshSummary | null;
 export const updatedLine = updatedLineJs as Loose as (u: RefreshUpdated) => string;
 export const updatedSub = updatedSubJs as Loose as (u: RefreshUpdated) => string;
-export const staleFeeds = staleFeedsJs as Loose as (rows: FeedHealthRow[], now?: Date) => { feed: string; name: string; latest: string | null; behind: number }[];
+export const staleHoldings = staleHoldingsJs as Loose as (o: { funds?: FundPosition[]; stocks?: StockPosition[] }, now?: Date) => { kind: 'fund' | 'stock'; name: string; date: string; behind: number }[];
 export const getStockSector = getStockSectorJs as (symbol: string) => string;
 
 export type PassiveSource = 'mutual_funds' | 'dividends' | 'savings' | 'other';

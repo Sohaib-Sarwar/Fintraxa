@@ -11,6 +11,11 @@
  *   - recent: at most 10 days old, at most 5 days ahead (money-market NAVs are forward-dated);
  *   - the NAV is within 5% (money market) / 15% (others) of the last price on file, when there is one;
  *   - where a row has several prices, only the NAV column is taken (by its header), never offer / redemption.
+ *
+ * UBL (2026-12-30): from 28 Dec 2026 ublfunds.com.pk answers only connections from inside Pakistan, and it sends an
+ * incomplete certificate chain, so no server of ours (Supabase, Cloudflare, Google) can read it. The phone can. Its
+ * table prints no NAV column: the redemption price, dated "Applicable on", is what a holding is worth. The page also
+ * shows an unrelated ETF ticker with its own date, so only a date in the fund's own row counts.
  * Plain JS, shared with the Node tests (scripts/psx/refresh-prices.test.mjs).
  */
 import { printedDate, isMoneyMarket } from './aiFallback.js';
@@ -18,6 +23,10 @@ import { printedDate, isMoneyMarket } from './aiFallback.js';
 /** Managers the phone reads: MUFAP's manager name → the page and the hosts it may come from. */
 export const PHONE_PAGES = {
   'MCB Investment Management Limited': { id: 'mcb', url: 'https://www.mcbfunds.com/daily-funds-mobile/', hosts: ['mcbfunds.com'] },
+  'UBL Fund Managers Limited': {
+    id: 'ubl', url: 'https://www.ublfunds.com.pk/resources-tools/fund-performance-tools/latest-fund-prices/', hosts: ['ublfunds.com.pk'],
+    redemption: true,
+  },
 };
 
 const DAY = 86_400_000;
@@ -36,6 +45,25 @@ const namesFund = (cell, name) => { const c = norm(cell); const n = norm(name); 
 export function pageDate(text) {
   const m = String(text ?? '').match(/(?:as\s+(?:on|of|at)|dated|valid(?:ity)?\s*(?:date)?|date)\s*[:-]?\s*([0-9]{1,2}[\s/.-][A-Za-z0-9]{1,9}[\s/.,-]*[0-9]{2,4})/i);
   return m ? printedDate(m[1]) : null;
+}
+
+/** Tables with a redemption price and its date, and no NAV column (UBL): per wanted name { nav, date } from its own row. */
+function fromRedemptionTables(tables, names) {
+  const found = new Map();
+  for (const rows of Array.isArray(tables) ? tables : []) {
+    let priceIdx = -1; let dateIdx = -1;
+    for (const raw of Array.isArray(rows) ? rows : []) {
+      const cells = (Array.isArray(raw) ? raw : []).map((c) => String(c ?? '').trim());
+      const at = cells.findIndex((c) => /^applicable on/i.test(c));
+      if (at >= 0) { dateIdx = at; priceIdx = cells.findIndex((c) => /^redemption price/i.test(c)); continue; }
+      if (priceIdx < 0) continue;
+      const name = names.find((n) => norm(cells[0]) === norm(n));
+      if (!name || found.has(name)) continue;
+      const v = num(cells[priceIdx]); const date = printedDate(cells[dateIdx]);
+      if (v > 0 && date) found.set(name, { nav: v, date });
+    }
+  }
+  return found;
 }
 
 /** Rows of every table → per wanted name { nav, date } (date null when the row prints none). */
@@ -82,6 +110,9 @@ function fromText(text, names) {
   return found;
 }
 
+/** The page, of those the phone sent, that belongs to this manager (null = it did not read one). */
+export const pageFor = (pages, amc) => (pages ?? []).find((p) => hostOk(p?.url, PHONE_PAGES[amc]?.hosts ?? [])) ?? null;
+
 /**
  * observed: { url, title, tables: string[][][], text } from the phone (one page);
  * funds: [{ name (MUFAP's), alt (Fintraxa's), amc, category }]; last: Map<normalised name, { price }>.
@@ -97,9 +128,9 @@ export function matchPhonePage(observed, funds, { today, last = new Map() } = {}
     return { rows: [], status: 'unavailable', matched: 0, requested, error: 'The site asked for a human check.' };
   }
   const names = funds.flatMap((f) => [f.name, f.alt].filter(Boolean));
-  const tables = fromTables(observed.tables, names);
-  const text = fromText(observed.text, names);
-  const whole = pageDate(observed.text) ?? pageDate(observed.title);
+  const tables = def.redemption ? fromRedemptionTables(observed.tables, names) : fromTables(observed.tables, names);
+  const text = def.redemption ? new Map() : fromText(observed.text, names);
+  const whole = def.redemption ? null : pageDate(observed.text) ?? pageDate(observed.title);
   const t = Date.parse(today);
   const rows = [];
   for (const f of funds) {
@@ -111,7 +142,7 @@ export function matchPhonePage(observed, funds, { today, last = new Map() } = {}
     if (age > 10 || age < -5) continue;
     const prev = last.get(norm(f.name));
     if (prev?.price > 0 && Math.abs(hit.nav - prev.price) / prev.price > (isMoneyMarket(f.category, f.name) ? 0.05 : 0.15)) continue;
-    rows.push({ name: f.name, amc, validity_date: date, price: hit.nav, kind: 'nav', nav: hit.nav, source_url: def.url });
+    rows.push({ name: f.name, amc, validity_date: date, price: hit.nav, kind: def.redemption ? 'repurchase' : 'nav', nav: hit.nav, source_url: def.url });
   }
   return { rows, status: 'ok', matched: rows.length, requested };
 }

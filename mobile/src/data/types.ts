@@ -53,7 +53,6 @@ export type FundQuote = {
 };
 export type FundsFeed = { asOf: string | null; fetchedAt?: string | null; data: FundQuote[] };
 export type IndexRow = { index_name: string; current: number; change: number; change_pct: number };
-export type FeedHealthRow = { feed: string; latest_data: string | null; last_success: string | null; last_error: string | null; last_error_at: string | null };
 
 export type Profile = { username: string | null; full_name: string | null; filer_status: string | null; avatar_path?: string | null };
 export type Prefs = { tracks: { spending?: boolean; funds?: boolean; stocks?: boolean } | null; auto_lock_minutes: number | null };
