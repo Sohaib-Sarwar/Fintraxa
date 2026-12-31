@@ -32,7 +32,7 @@
  */
 import { READ_VIA_AI, readManagersViaAi } from './amcReader.js';
 import { PHONE_PAGES, matchPhonePage, pageFor } from './phonePage.js';
-import { aiFallback, expectedPsxDay, expectedNavDay, AI_COOLDOWN_MS, AI_LIVE_COOLDOWN_MS } from './aiFallback.js';
+import { aiFallback, plausibleNav, expectedPsxDay, expectedNavDay, AI_COOLDOWN_MS, AI_LIVE_COOLDOWN_MS } from './aiFallback.js';
 
 export const STALE_RUN_MS = 2 * 60_000;    // a "running" row older than this was abandoned
 export const ABANDONED_MS = 5 * 60_000;    // past the platform's own time limit: that run is over
@@ -53,10 +53,14 @@ export function pickFund(t1, t3) {
   return { nav_date: date, price: repurchase || nav, kind: repurchase ? 'repurchase' : 'nav', nav, source: 'mufap' };
 }
 
-/** The later-dated of two picks (the first on a tie). */
+/** Same day: a redemption price (what a holding is worth) beats a NAV. */
+const betterKind = (a, b) => a.kind !== 'repurchase' && b.kind === 'repurchase';
+
+/** The later-dated of two picks (the first on a tie, unless only the second is a redemption price). */
 export function newerOf(a, b) {
   if (!a?.nav_date) return b?.nav_date ? b : a ?? b ?? null;
   if (!b?.nav_date) return a;
+  if (a.nav_date === b.nav_date && betterKind(a, b)) return b;
   return b.nav_date > a.nav_date ? b : a;
 }
 
@@ -74,18 +78,22 @@ export function pickNewest(mufap, amc) {
     : null;
   if (!mufap?.nav_date) return fromAmc ?? mufap ?? null;
   if (!fromAmc) return mufap;
-  return fromAmc.nav_date > mufap.nav_date ? fromAmc : mufap;
+  return newerOf(mufap, fromAmc);
 }
 
-/** The last shared price on file per fund → Map<normalised MUFAP name, { price, category }> (the plausibility band). */
+/** The newest shared price on file of a fund; a redemption price first on the same day. */
+const newestStored = (rows, id) => (rows ?? []).filter((r) => r.fund_id === id)
+  .reduce((a, b) => (!a || b.nav_date > a.nav_date || (b.nav_date === a.nav_date && a.price_kind !== 'repurchase' && b.price_kind === 'repurchase') ? b : a), null);
+
+/** The last shared price on file per fund → Map<normalised MUFAP name, { price, date, category }> (plausibleNav). */
 async function lastPrices(admin, list) {
   const out = new Map();
   if (!list.length) return out;
-  const { data } = await admin.from('mf_nav_history').select('fund_id, price, nav_date').in('fund_id', list.map((f) => f.id))
+  const { data } = await admin.from('mf_nav_history').select('fund_id, price, nav_date, price_kind').in('fund_id', list.map((f) => f.id))
     .is('user_id', null).order('nav_date', { ascending: false }).limit(list.length * 8);
   for (const f of list) {
-    const p = (data ?? []).find((r) => r.fund_id === f.id);
-    if (p) out.set(fundNorm(f.mufapName), { price: Number(p.price), category: f.mufapCategory });
+    const p = newestStored(data, f.id);
+    if (p) out.set(fundNorm(f.mufapName), { price: Number(p.price), date: p.nav_date, category: f.mufapCategory });
   }
   return out;
 }
@@ -263,7 +271,7 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
     const mA = new Map();
     for (const r of [...(amcRes?.funds ?? []), ...phone.rows, ...(aiRes?.funds ?? [])]) {
       const k = `${fundNorm(r.name)}|${r.amc}`;
-      if (!mA.has(k) || (r.validity_date ?? '') > (mA.get(k).validity_date ?? '')) mA.set(k, r);
+      if (!mA.has(k) || (r.validity_date ?? '') > (mA.get(k).validity_date ?? '') || (r.validity_date === mA.get(k).validity_date && betterKind(mA.get(k), r))) mA.set(k, r);
     }
     const fundRows = [];
     const fundResults = funds.map((f) => {
@@ -280,6 +288,8 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
 
     // ── last resort: Gemini reads the official pages for whatever is still missing or behind (aiFallback.js) ──
     const ai = await fillWithAi({ admin, userId, scheduled, research, now, emit, step, symbols, funds, psxRows, fundRows, fundResults, live, takeAi, google });
+
+    await refuseJumps(admin, funds, fundRows, fundResults);
 
     const tS = now();
     emit({ type: 'saving', psx: psxRows.length, funds: fundRows.length });
@@ -351,6 +361,27 @@ export async function refresh({ userId = null, admin, quotes, emit = () => {}, n
 }
 
 /**
+ * The last gate before saving, for every source: a price that cannot follow the one on file (plausibleNav; e.g. a page
+ * that swapped its columns) is not saved, and the fund keeps its stored price (reportStored). Stored prices older than
+ * 10 days are no guide. Changes both lists in place.
+ */
+async function refuseJumps(admin, funds, fundRows, fundResults) {
+  try {
+    if (!fundRows.length) return;
+    const last = await lastPrices(admin, funds);
+    for (let i = fundRows.length - 1; i >= 0; i--) {
+      const r = fundRows[i]; const f = funds.find((x) => x.id === r.fund_id); const prev = last.get(fundNorm(f.mufapName));
+      if (!prev || r.nav_date <= prev.date || Date.parse(r.nav_date) - Date.parse(prev.date) > 10 * 86_400_000) continue;
+      if (plausibleNav(r.price, r.nav_date, prev, f.mufapCategory, f.mufapName)) continue;
+      console.warn('[refresh-prices] price refused', f.name, r.nav_date, r.price, 'after', prev.price);
+      fundRows.splice(i, 1);
+      const k = fundResults.findIndex((x) => x.id === f.id && x.nav_date === r.nav_date && x.price === r.price);
+      if (k >= 0) fundResults[k] = { id: f.id, name: f.name, amc: f.amc, amc_code: f.amc_code ?? null, status: 'refused', refused: { nav_date: r.nav_date, price: r.price } };
+    }
+  } catch { /* no stored prices to compare with: the sources' own checks stand */ }
+}
+
+/**
  * A fund whose sources gave an older price than the one already on file (another refresh got it first) is reported at the
  * price the app shows, not the older one. Changes `results` in place; never fails a run whose prices are saved.
  */
@@ -360,8 +391,8 @@ async function reportStored(admin, results) {
     const { data } = await admin.from('mf_nav_history').select('fund_id, nav_date, price, price_kind, source, source_ref')
       .in('fund_id', results.map((r) => r.id)).is('user_id', null).order('nav_date', { ascending: false }).limit(results.length * 8);
     for (const r of results) {
-      const s = (data ?? []).find((x) => x.fund_id === r.id);
-      if (!s || (r.nav_date && s.nav_date <= r.nav_date)) continue;
+      const s = newestStored(data, r.id);
+      if (!s || (r.nav_date && (s.nav_date < r.nav_date || (s.nav_date === r.nav_date && !betterKind(r, { kind: s.price_kind }))))) continue;
       delete r.status; delete r.via;
       Object.assign(r, { nav_date: s.nav_date, price: Number(s.price), nav: Number(s.price), kind: s.price_kind, source: s.source, source_url: s.source === 'amc' ? s.source_ref : null, stored: true });
     }
@@ -401,9 +432,9 @@ export async function fillWithAi({ admin, userId, scheduled, research, now, emit
     }
     const lastNav = new Map();
     if (behind.length) {
-      const { data } = await admin.from('mf_nav_history').select('fund_id, nav_date, price')
+      const { data } = await admin.from('mf_nav_history').select('fund_id, nav_date, price, price_kind')
         .in('fund_id', behind.map((f) => f.id)).is('user_id', null).order('nav_date', { ascending: false }).limit(behind.length * 6);
-      for (const r of data ?? []) if (!lastNav.has(r.fund_id)) lastNav.set(r.fund_id, { price: Number(r.price), date: r.nav_date });
+      for (const f of behind) { const r = newestStored(data, f.id); if (r) lastNav.set(f.id, { price: Number(r.price), date: r.nav_date }); }
     }
     const later = (a, b) => (!a ? b ?? null : !b ? a : a > b ? a : b);
     if (!live) {
@@ -451,11 +482,11 @@ export async function fillWithAi({ admin, userId, scheduled, research, now, emit
     for (const row of r.funds) {
       const f = behind.find((x) => x.amc === row.amc && fundNorm(x.mufapName) === fundNorm(row.name));
       if (!f) continue;
-      fundRows.push({ fund_id: f.id, nav_date: row.validity_date, price: row.price, kind: 'nav', source: row.source, slug: row.source_url });
+      fundRows.push({ fund_id: f.id, nav_date: row.validity_date, price: row.price, kind: row.kind, source: row.source, slug: row.source_url });
       const i = fundResults.findIndex((x) => x.id === f.id);
       if (i >= 0) {
         const { status: _drop, ...base } = fundResults[i];
-        fundResults[i] = { ...base, nav_date: row.validity_date, price: row.price, kind: 'nav', nav: row.price, source: row.source, source_url: row.source_url, via: 'ai' };
+        fundResults[i] = { ...base, nav_date: row.validity_date, price: row.price, kind: row.kind, nav: row.nav, source: row.source, source_url: row.source_url, via: 'ai' };
       }
     }
     const details = {

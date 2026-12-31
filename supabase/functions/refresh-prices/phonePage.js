@@ -9,16 +9,17 @@
  *   - the page is the manager's own (PHONE_PAGES host);
  *   - the date is printed next to the fund, or once for the whole page ("as on 07-Dec-2026"), read day first;
  *   - recent: at most 10 days old, at most 5 days ahead (money-market NAVs are forward-dated);
- *   - the NAV is within 5% (money market) / 15% (others) of the last price on file, when there is one;
+ *   - the price could follow the last one on file (plausibleNav);
  *   - where a row has several prices, only the NAV column is taken (by its header), never offer / redemption.
  *
  * UBL (2026-12-30): from 28 Dec 2026 ublfunds.com.pk answers only connections from inside Pakistan, and it sends an
- * incomplete certificate chain, so no server of ours (Supabase, Cloudflare, Google) can read it. The phone can. Its
+ * incomplete certificate chain, so our servers cannot read it (Google's reader sometimes can: aiFallback.js), and
+ * Android's web view refuses it until an APK carries the missing certificate (seen 2026-12-31: failed in ~3 s). Its
  * table prints no NAV column: the redemption price, dated "Applicable on", is what a holding is worth. The page also
  * shows an unrelated ETF ticker with its own date, so only a date in the fund's own row counts.
  * Plain JS, shared with the Node tests (scripts/psx/refresh-prices.test.mjs).
  */
-import { printedDate, isMoneyMarket } from './aiFallback.js';
+import { printedDate, plausibleNav } from './aiFallback.js';
 
 /** Managers the phone reads: MUFAP's manager name → the page and the hosts it may come from. */
 export const PHONE_PAGES = {
@@ -123,6 +124,7 @@ export function matchPhonePage(observed, funds, { today, last = new Map() } = {}
   const def = PHONE_PAGES[amc];
   const requested = funds.length;
   if (!def || !observed) return { rows: [], status: 'none', matched: 0, requested };
+  if (observed.error) return { rows: [], status: 'unavailable', matched: 0, requested, error: observed.error };
   if (!hostOk(observed.url, def.hosts)) return { rows: [], status: 'unavailable', matched: 0, requested, error: 'Not the manager’s page.' };
   if (/just a moment|attention required|verify you are human/i.test(`${observed.title ?? ''} ${String(observed.text ?? '').slice(0, 400)}`)) {
     return { rows: [], status: 'unavailable', matched: 0, requested, error: 'The site asked for a human check.' };
@@ -141,7 +143,7 @@ export function matchPhonePage(observed, funds, { today, last = new Map() } = {}
     const age = (t - Date.parse(date)) / DAY;
     if (age > 10 || age < -5) continue;
     const prev = last.get(norm(f.name));
-    if (prev?.price > 0 && Math.abs(hit.nav - prev.price) / prev.price > (isMoneyMarket(f.category, f.name) ? 0.05 : 0.15)) continue;
+    if (!plausibleNav(hit.nav, date, prev, f.category, f.name)) continue;
     rows.push({ name: f.name, amc, validity_date: date, price: hit.nav, kind: def.redemption ? 'repurchase' : 'nav', nav: hit.nav, source_url: def.url });
   }
   return { rows, status: 'ok', matched: rows.length, requested };

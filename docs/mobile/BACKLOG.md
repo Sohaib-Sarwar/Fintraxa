@@ -63,6 +63,7 @@ Because an APK needs a manual install, **bundle all APK items into one release**
 | 17 | Weekly / monthly digest notification | A short note with what you spent and saved | APK | S | P3 |
 | 18 | Export (CSV / PDF) | Share transactions for a date range | OTA (verify share module) | S | P3 |
 | 19 | Delete account | Remove the account and all data from the phone | OTA + Edge Function | M | P3 |
+| 20 | Read UBL's price page on the phone | UBL fund prices straight from the manager, without Google | APK (Android network security config: the RapidSSL intermediate as a trust anchor for ublfunds.com.pk only) | S | P2 |
 
 **Suggested order for the coming week (all OTA):** 4 Search → 1 Savings goal → 3 Lent & borrowed → 2 Upcoming bills
 (list + mark paid; reminders join the APK) → 5 Report card. Then plan the single APK release (§4).

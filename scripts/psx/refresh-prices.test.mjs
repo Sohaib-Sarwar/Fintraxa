@@ -612,3 +612,58 @@ test('refresh: a newer price already on file is what the report shows', async ()
   const run = await refresh({ userId: 'u1', admin, quotes: uDown, mufapIndex: uIndex, now: uNow });
   assert.deepEqual([run.details.funds[0].nav_date, run.details.funds[0].price, run.details.funds[0].unreached], ['2026-12-30', 100.2, undefined]);
 });
+
+// 2026-12-30: UBL's page prints Offer and Redemption and no NAV; asked for "the NAV", the model gave the offer price.
+test('fund price = the redemption price; the offer price is never taken', async () => {
+  const { priceOf, plausibleNav, fundPrompt, MANAGER_SITES } = await import('../../supabase/functions/refresh-prices/aiFallback.js');
+  assert.deepEqual(priceOf({ offer: 110.4, redemption: 106.7, nav: null }), { price: 106.7, kind: 'repurchase', nav: 106.7 });
+  assert.deepEqual(priceOf({ offer: '1,104.0', redemption: '1,067.0' }).price, 1067);
+  assert.equal(priceOf({ offer: 110.4, redemption: 106.7, nav: 110.4 }).price, 106.7);
+  assert.equal(priceOf({ offer: 106.7, redemption: 110.4 }), null, 'columns swapped');
+  assert.equal(priceOf({ offer: 110.4, nav: 110.4 }), null, 'an offer price labelled NAV');
+  assert.equal(priceOf({ nav: 110.4 }, { needRedemption: true }), null, 'a page without a NAV column');
+  assert.deepEqual(priceOf({ nav: 50 }), { price: 50, kind: 'nav', nav: 50 }, 'a page with only a NAV');
+  assert.equal(plausibleNav(103.5, '2026-12-31', { price: 100, date: '2026-12-30' }, 'Money Market'), false, 'cash funds do not jump 3.5%');
+  assert.equal(plausibleNav(100.12, '2026-12-31', { price: 100, date: '2026-12-28' }, 'Money Market'), true, 'three days of income');
+  assert.equal(plausibleNav(96, '2026-07-01', { price: 100, date: '2026-06-30' }, 'Money Market'), true, 'a payout');
+  assert.match(fundPrompt(UBL, ['A'], MANAGER_SITES[UBL]), /"redemption" = the Redemption/);
+});
+
+const uAsk = (row) => async () => ({ text: JSON.stringify({ funds: [{ fund: uf.name, date_text: '31-Dec-2026', source_url: uUrl, ...row }] }), hosts: ['ublfunds.com.pk'] });
+const uNight = () => Date.parse('2026-12-30T18:40:00Z');   // 23:40 PKT, the nightly run
+test('nightly run: UBL read by AI saves the redemption price; an offer price alone saves nothing', async () => {
+  const tables = { mf_nav_history: [{ fund_id: 'f1', nav_date: '2026-12-30', price: '100', price_kind: 'repurchase', source: 'amc' }] };
+  const go = async (row) => {
+    const admin = fakeAdmin({ targets: { psx: [], funds: [uf] }, tables });
+    const run = await refresh({ admin, quotes: uDown, research: uAsk(row), mufapIndex: uIndex, now: uNight });
+    return { rows: admin.saved[0].p_funds.filter((r) => r.nav_date === '2026-12-31').map((r) => [r.price, r.kind]), run };
+  };
+  const good = await go({ offer: 103.5, redemption: 100.03, nav: null });
+  assert.deepEqual(good.rows, [[100.03, 'repurchase']]);
+  assert.equal(good.run.details.funds[0].kind, 'repurchase');
+  assert.deepEqual((await go({ nav: 103.5 })).rows, [], 'the bug of 30 Dec');
+  assert.deepEqual((await go({ offer: null, redemption: 103.5, nav: null })).rows, [], 'the offer price in the wrong field: too big a jump');
+});
+
+test('last gate: a price that cannot follow the stored one is not saved, from any source, and is reported', async () => {
+  const { refreshSummary } = await import('../../src/lib/market/refreshSummary.js');
+  const tables = { mf_nav_history: [{ fund_id: 'f1', nav_date: '2026-12-29', price: '100', price_kind: 'repurchase', source: 'amc' }] };
+  const admin = fakeAdmin({ targets: { psx: [], funds: [uf] }, tables });
+  const quotes = async (b) => (b.source === 'amc' ? { status: 'ok', managers: [{ amc: UBL, id: 'ubl', status: 'ok' }], funds: [{ name: uf.name, amc: UBL, price: 103.5, validity_date: '2026-12-30', kind: 'repurchase' }] } : { status: 'blocked', funds: [] });
+  const run = await refresh({ userId: 'u1', admin, quotes, mufapIndex: async () => new Map(), now: uNow });
+  assert.deepEqual(admin.saved[0].p_funds, []);
+  assert.equal(run.details.funds[0].price, 100, 'the stored price stays');
+  assert.match(refreshSummary(run).notUpdated[0].reason, /could not be confirmed/);
+});
+
+test('same day: a redemption price beats a NAV, whichever source has it', () => {
+  const nav = { nav_date: '2026-12-31', price: 103.5, kind: 'nav', source: 'mufap' };
+  assert.equal(pickNewest(nav, { validity_date: '2026-12-31', price: 100.03, kind: 'repurchase' }).price, 100.03);
+});
+
+test('a phone read that failed is recorded with its reason', async () => {
+  const admin = fakeAdmin({ targets: { psx: [], funds: [uf] } });
+  const run = await refresh({ userId: 'u1', admin, quotes: uDown, pages: [{ url: uUrl, error: 'SSL error' }], mufapIndex: uIndex, now: uNow });
+  assert.equal(run.details.amc.managers.find((m) => m.via === 'phone').error, 'SSL error');
+  assert.equal(run.details.funds[0].unreached, true);
+});
