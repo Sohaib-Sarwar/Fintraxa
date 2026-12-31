@@ -22,7 +22,7 @@ export type RefreshEvent =
 export type RefreshScope = 'all' | 'funds' | 'psx';
 export type RefreshOptions = { scope: RefreshScope; live: boolean };
 /** A manager's price page as the phone's browser saw it (ManagerPageReader → refresh-prices phonePage.js). */
-export type ManagerPage = { url: string; title?: string; tables?: string[][][]; text?: string };
+export type ManagerPage = { url: string; title?: string; tables?: string[][][]; text?: string; error?: string };
 
 /**
  * The managers whose own page the phone reads before refreshing: those of these the user holds units with now.

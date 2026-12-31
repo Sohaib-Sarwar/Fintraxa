@@ -137,6 +137,7 @@ export default function Me() {
   const [reading, setReading] = useState<string[]>([]);
   const pageDone = useRef<((url: string | null, p: ManagerPage | null) => void) | null>(null);
   const abort = useRef<AbortController | null>(null);
+  const refreshing = useRef(false);
   const target = useRef<ComponentRef<typeof View>>(null);
 
   useEffect(() => { biometricsAvailable().then(setBioOk); bioLoginHint().then((h) => setBioLogin(!!h)); }, []);
@@ -165,12 +166,15 @@ export default function Me() {
     setSheet('refresh');
   };
   const runRefresh = async (opts: RefreshOptions) => {
+    // One at a time: taps while the first is starting did start more, each waiting for the same pages (2026-12-31).
+    if (refreshing.current) return;
+    refreshing.current = true;
     abort.current = new AbortController();
     setRefreshOpts(opts);
     setSheet('refresh');
+    setRefresh({ running: true, progress: startProgress(opts.scope) });
     // MCB's and UBL's pages stop every server: the phone reads them first, in hidden web views (APK only).
     const urls = Platform.OS !== 'web' && opts.scope !== 'psx' ? await phoneReadUrls().catch(() => []) : [];
-    setRefresh({ running: true, progress: startProgress(opts.scope) });
     try {
       const pages: ManagerPage[] = [];
       if (urls.length) {
@@ -209,6 +213,8 @@ export default function Me() {
     } catch {
       setRefresh((s) => ({ ...s, error: 'Refresh failed. Try again.' }));
     } finally {
+      refreshing.current = false;
+      setReading([]);
       setRefresh((s) => ({ ...s, running: false }));
     }
   };

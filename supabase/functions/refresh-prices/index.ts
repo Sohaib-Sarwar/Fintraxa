@@ -228,7 +228,7 @@ Deno.serve(async (req) => {
   // `pages` (several managers); app versions before 2026-12-30 send one `page`.
   // deno-lint-ignore no-explicit-any
   const copy = (p: any) => ({
-    url: p.url.slice(0, 300), title: String(p.title ?? '').slice(0, 300), text: String(p.text ?? '').slice(0, 150_000),
+    url: p.url.slice(0, 300), ...(p.error ? { error: String(p.error).slice(0, 160) } : {}), title: String(p.title ?? '').slice(0, 300), text: String(p.text ?? '').slice(0, 150_000),
     tables: Array.isArray(p.tables) ? p.tables.slice(0, 40).map((t: unknown) => (Array.isArray(t) ? t.slice(0, 400).map((r: unknown) => (Array.isArray(r) ? r.slice(0, 16).map((c: unknown) => String(c ?? '').slice(0, 120)) : [])) : [])) : [],
   });
   const pages = (Array.isArray(opts?.pages) ? opts.pages : [opts?.page]).filter((p: unknown) => !!p && typeof p === 'object' && typeof (p as { url?: unknown }).url === 'string').slice(0, 3).map(copy);

@@ -13,8 +13,10 @@
  *   - the page it came from is official (PSX / MUFAP / that manager's own domain) and Gemini actually read or cited it;
  *   - the date is recent (a stock: within 7 days, not after today; a fund: within 10 days, at most 5 ahead — money
  *     market NAVs are forward-dated) and newer than what the other sources gave;
- *   - the figure is plausible against the last price on file (a stock: within PSX's daily limit, a fund: 5% money
- *     market / 15% others).
+ *   - the figure is plausible against the last price on file (a stock: within PSX's daily limit, a fund: plausibleNav).
+ * A fund's price is its REDEMPTION (repurchase) price, what a holding is worth. The model copies every printed price
+ * under its own label (offer, redemption, nav) and priceOf() chooses: on 2026-12-30 a prompt that asked only for "the
+ * NAV" got UBL's OFFER price, 3.5% too high and inside the old 5% band, because UBL prints no NAV column.
  * Dates: the model copies the date as printed (date_text) and printedDate() reads it day first — a model once turned
  * 04-12-2026 into 4 April. Page URLs carry a per-minute marker (freshUrl) so Google's fetcher reads the page as it is
  * now; a cached copy once served Friday's NAV after Monday's was posted.
@@ -24,12 +26,15 @@
 const DAY = 86_400_000;
 const PKT = 5 * 3_600_000;
 
-/** Official websites of the fund managers (MUFAP's names). A fund's price is accepted only from these or MUFAP. */
+/**
+ * Official websites of the fund managers (MUFAP's names). A fund's price is accepted only from these or MUFAP.
+ * redemption: the page prints offer and redemption prices and no NAV, so a read without a redemption price is refused.
+ */
 export const MANAGER_SITES = {
-  'UBL Fund Managers Limited': { domains: ['ublfunds.com.pk', 'ublfunds.com'], page: 'https://www.ublfunds.com.pk/resources-tools/fund-performance-tools/latest-fund-prices/' },
+  'UBL Fund Managers Limited': { domains: ['ublfunds.com.pk', 'ublfunds.com'], page: 'https://www.ublfunds.com.pk/resources-tools/fund-performance-tools/latest-fund-prices/', redemption: true },
   'Al Meezan Investment Management Limited': { domains: ['almeezangroup.com'], page: 'https://www.almeezangroup.com/fund-prices/' },
   'MCB Investment Management Limited': { domains: ['mcbfunds.com'], page: 'https://www.mcbfunds.com/daily-funds-mobile/' },
-  'NBP Fund Management Limited': { domains: ['nbpfunds.com'], page: 'https://www.nbpfunds.com/fund-prices/fund-nav-view/' },
+  'NBP Fund Management Limited': { domains: ['nbpfunds.com'], page: 'https://www.nbpfunds.com/fund-prices/fund-nav-view/', redemption: true },
   'Atlas Asset Management Limited': { domains: ['atlasfunds.com.pk'], page: 'https://www.atlasfunds.com.pk/' },
   'HBL Asset Management Limited': { domains: ['hblasset.com'] },
   'ABL Asset Management Company Limited': { domains: ['ablfunds.com'] },
@@ -80,6 +85,34 @@ export function expectedPsxDay(nowMs) {
 
 /** Money-market / cash / liquid funds: their NAV is published a working day ahead. */
 export const isMoneyMarket = (category, name = '') => /money market|cash|liquid/i.test(`${category ?? ''} ${name ?? ''}`);
+
+const amount = (v) => { const n = Number(String(v ?? '').replace(/,/g, '').trim() || NaN); return n > 0 ? n : null; };
+/**
+ * What one unit is worth from a row of labelled prices { offer, redemption, nav }: the redemption price; the NAV only
+ * where the page has no redemption price (`needRedemption`: never). null when the labels contradict each other (a
+ * redemption above the offer or the NAV, a "NAV" equal to the offer): then another source or a later run has it.
+ */
+export function priceOf(row, { needRedemption = false } = {}) {
+  const offer = amount(row?.offer); const redemption = amount(row?.redemption); const nav = amount(row?.nav);
+  if (redemption) {
+    if ((offer && redemption > offer) || (nav && redemption > nav * 1.0005)) return null;
+    return { price: redemption, kind: 'repurchase', nav: nav ?? redemption };
+  }
+  if (needRedemption || !nav || nav === offer) return null;
+  return { price: nav, kind: 'nav', nav };
+}
+
+/**
+ * Could this be the fund's next price? `last`: { price, date } on file. A money-market fund earns about 0.03% a day, so
+ * it may rise at most 0.3% + 0.08% per day passed (an offer price is 1-3.5% above) and fall 5% (a payout); others 15%.
+ */
+export function plausibleNav(price, date, last, category, name = '') {
+  if (!(last?.price > 0)) return true;
+  const change = price / last.price - 1;
+  if (!isMoneyMarket(category, name)) return Math.abs(change) <= 0.15;
+  const days = last.date ? Math.max(1, Math.round((Date.parse(date) - Date.parse(last.date)) / DAY)) : 10;
+  return change >= -0.05 && change <= 0.003 + 0.0008 * days;
+}
 const nextWeekday = (iso) => { let t = Date.parse(`${iso}T00:00:00Z`) + DAY; while (isWeekend(isoDay(t))) t += DAY; return isoDay(t); };
 
 /**
@@ -167,6 +200,13 @@ export function cleanUrl(url) {
 
 const DATE_RULE = 'Copy the date exactly as the page prints it into "date_text" (Pakistani pages print the day first: 04-12-2026 is 4 December 2026).';
 
+/** Every printed price under its own label; the code chooses (priceOf). Shared with amcReader.js. */
+export const PRICE_RULE = [
+  'For each fund read the column headings first, then copy each printed price into its own field: "offer" = the Offer / Sale',
+  'price (what a buyer pays), "redemption" = the Redemption / Repurchase price (what a seller gets), "nav" = only a column',
+  'headed NAV or Net Asset Value. Use null for a price the page has no column for; never put one price in another field.',
+];
+
 export function psxPrompt(symbols, nowMs = Date.now()) {
   return [
     'You are reading official Pakistan Stock Exchange (PSX) data. Open each page below (PSX\'s own data portal) and read the',
@@ -189,16 +229,17 @@ export function fundPrompt(amc, names, site, nowMs = Date.now()) {
     `MUFAP's official daily NAV table ${freshUrl(MUFAP_PAGE, nowMs)}`,
   ].filter(Boolean);
   return [
-    `Find the latest officially published NAV (net asset value per unit, in PKR) of these Pakistani mutual funds managed by ${amc}.`,
+    `Find the latest officially published unit prices (in PKR) of these Pakistani mutual funds managed by ${amc}.`,
     `Use ONLY official sources: ${where.join('; or ')}. Use Google Search only to find the official page, then open it.`,
-    'For each fund copy exactly the NAV the official page prints and the date that NAV applies to (its validity / price date),',
-    'and give the exact URL of the official page you read it from. Do not use news sites, blogs or aggregators. Do not',
+    ...PRICE_RULE,
+    'Copy the date those prices apply to (the validity / applicable / price date in the fund\'s own row)',
+    'and give the exact URL of the official page you read them from. Do not use news sites, blogs or aggregators. Do not',
     'calculate, round or estimate. If you cannot find a fund on an official page, use null for it. When the page lists',
-    'several dates for a fund, take the LATEST date and its NAV.',
+    'several dates for a fund, take the LATEST date and its prices.',
     DATE_RULE,
     'Funds:',
     ...names.map((n, i) => `${i + 1}. ${n}`),
-    'Answer with JSON only, no prose, exactly: {"funds": [{"fund": "<name as listed above>", "nav": <number|null>,',
+    'Answer with JSON only, no prose, exactly: {"funds": [{"fund": "<name as listed above>", "offer": <number|null>, "redemption": <number|null>, "nav": <number|null>,',
     '"date_text": "<date as printed>"|null, "date": "YYYY-MM-DD"|null, "source_url": "<official page URL>"}]}',
   ].join('\n');
 }
@@ -241,7 +282,7 @@ export function acceptPsx(a, b, symbols, { today, last = new Map(), after = new 
 }
 
 /**
- * Two fund reads → accepted NAVs. `last`: Map<normalised name, { price, category }>; `after`: Map<normalised name, date>.
+ * Two fund reads → accepted prices (priceOf). `last`: Map<normalised name, { price, date, category }>; `after`: Map<normalised name, date>.
  */
 export function acceptFunds(a, b, names, amc, { today, last = new Map(), after = new Map() } = {}) {
   if (!Array.isArray(a?.json?.funds) || !Array.isArray(b?.json?.funds)) return [];
@@ -251,20 +292,18 @@ export function acceptFunds(a, b, names, amc, { today, last = new Map(), after =
   const out = [];
   for (const name of names) {
     const x = pick(a, name); const y = pick(b, name);
-    const nav = Number(x?.nav); const date = readDate(x);
-    if (!(nav > 0) || !date) continue;
-    if (Number(y?.nav) !== nav || readDate(y) !== date) continue;
+    const need = { needRedemption: !!MANAGER_SITES[amc]?.redemption && !onDomain(hostOf(x?.source_url), MUFAP_DOMAINS) };
+    const p = priceOf(x, need); const q = priceOf(y, need); const date = readDate(x);
+    if (!p || !date) continue;
+    if (q?.price !== p.price || q.kind !== p.kind || readDate(y) !== date) continue;
     const age = (t - Date.parse(date)) / DAY;
     if (age > 10 || age < -5) continue;
     if (after.get(norm(name)) && date <= after.get(norm(name))) continue;
     const host = hostOf(x?.source_url);
     if (!onDomain(host, allowed) || !(sawHost(a.hosts, host) || sawHost(b.hosts, host))) continue;
     const prev = last.get(norm(name));
-    if (prev?.price > 0) {
-      const band = /money market|cash|liquid/i.test(`${prev.category ?? ''} ${name}`) ? 0.05 : 0.15;
-      if (Math.abs(nav - prev.price) / prev.price > band) continue;
-    }
-    out.push({ name, amc, validity_date: date, price: nav, kind: 'nav', nav, source: onDomain(host, MUFAP_DOMAINS) ? 'mufap' : 'amc', source_url: cleanUrl(x.source_url).slice(0, 300) });
+    if (!plausibleNav(p.price, date, prev, prev?.category, name)) continue;
+    out.push({ name, amc, validity_date: date, ...p, source: onDomain(host, MUFAP_DOMAINS) ? 'mufap' : 'amc', source_url: cleanUrl(x.source_url).slice(0, 300) });
   }
   return out;
 }
@@ -320,7 +359,7 @@ export async function aiFallback({ stocks = [], funds = [], research, now = Date
         const [a, b] = await twice(research, fundPrompt(amc, names, MANAGER_SITES[amc], now));
         const ok = acceptFunds(a, b, names, amc, {
           today,
-          last: new Map(group.filter((f) => f.last).map((f) => [norm(f.name), { price: f.last.price, category: f.category }])),
+          last: new Map(group.filter((f) => f.last).map((f) => [norm(f.name), { ...f.last, category: f.category }])),
           after: new Map(group.filter((f) => f.have).map((f) => [norm(f.name), f.have])),
         });
         result.funds.push(...ok);

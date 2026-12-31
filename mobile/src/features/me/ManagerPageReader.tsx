@@ -39,13 +39,13 @@ const COLLECT = `(function () {
   tick();
 })(); true;`;
 
-/** Mount while a read is wanted; `onDone` is called exactly once: the page copy, or null (blocked, slow, no web view). */
+/** Mount while a read is wanted; `onDone` is called exactly once: the page copy, `error` when it could not be read, or null (no web view). */
 export function ManagerPageReader({ url, onDone }: { url: string; onDone: (page: ManagerPage | null) => void }) {
   const done = useRef(false);
   const finish = (page: ManagerPage | null) => { if (!done.current) { done.current = true; onDone(page); } };
   useEffect(() => {
     if (Platform.OS === 'web') { finish(null); return undefined; }
-    const t = setTimeout(() => finish(null), WAIT_MS);
+    const t = setTimeout(() => finish({ url, error: 'No price table within 25 s.' }), WAIT_MS);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -59,7 +59,7 @@ export function ManagerPageReader({ url, onDone }: { url: string; onDone: (page:
   };
   return (
     <View pointerEvents="none" style={styles.hidden} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <WebView source={{ uri: url }} injectedJavaScriptBeforeContentLoaded={COLLECT} injectedJavaScript={COLLECT} onMessage={onMessage} onError={() => finish(null)}
+      <WebView source={{ uri: url }} injectedJavaScriptBeforeContentLoaded={COLLECT} injectedJavaScript={COLLECT} onMessage={onMessage} onError={(e) => finish({ url, error: e.nativeEvent.description || 'The page did not open.' })}
         javaScriptEnabled domStorageEnabled sharedCookiesEnabled setSupportMultipleWindows={false} style={styles.hidden} />
     </View>
   );

@@ -60,7 +60,11 @@ export function refreshSummary(run) {
     }
   }
   for (const f of d.funds ?? []) {
-    if (f.unreached && f.price > 0) {
+    if (f.refused) {
+      // A source gave a price that cannot follow the last one (refresh-prices refuseJumps): not used.
+      notUpdated.push({ kind: 'fund', name: f.name, code: codeOf(f), amc: f.amc ?? null, short: 'Price not confirmed',
+        reason: `The new price could not be confirmed, so it was not used.${f.nav_date ? ` Last price: ${stampDate(f.nav_date)}.` : ''}` });
+    } else if (f.unreached && f.price > 0) {
       // The manager's site did not answer and the price on file is behind: not an update.
       notUpdated.push({ kind: 'fund', name: f.name, code: codeOf(f), amc: f.amc ?? null, short: `${shortAmc(f.amc)} site not responding`,
         reason: `${shortAmc(f.amc)}’s website did not respond. Last price: ${stampDate(f.nav_date)}.` });
