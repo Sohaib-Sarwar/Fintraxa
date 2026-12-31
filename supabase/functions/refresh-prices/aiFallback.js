@@ -23,6 +23,8 @@
  * Plain JS, shared with the Node tests (scripts/psx/refresh-prices.test.mjs).
  */
 
+import { isMoneyMarket, plausibleNav } from '../_shared/navRules.js';
+
 const DAY = 86_400_000;
 const PKT = 5 * 3_600_000;
 
@@ -84,7 +86,7 @@ export function expectedPsxDay(nowMs) {
 }
 
 /** Money-market / cash / liquid funds: their NAV is published a working day ahead. */
-export const isMoneyMarket = (category, name = '') => /money market|cash|liquid/i.test(`${category ?? ''} ${name ?? ''}`);
+export { plausibleNav };
 
 const amount = (v) => { const n = Number(String(v ?? '').replace(/,/g, '').trim() || NaN); return n > 0 ? n : null; };
 /**
@@ -102,17 +104,6 @@ export function priceOf(row, { needRedemption = false } = {}) {
   return { price: nav, kind: 'nav', nav };
 }
 
-/**
- * Could this be the fund's next price? `last`: { price, date } on file. A money-market fund earns about 0.03% a day, so
- * it may rise at most 0.3% + 0.08% per day passed (an offer price is 1-3.5% above) and fall 5% (a payout); others 15%.
- */
-export function plausibleNav(price, date, last, category, name = '') {
-  if (!(last?.price > 0)) return true;
-  const change = price / last.price - 1;
-  if (!isMoneyMarket(category, name)) return Math.abs(change) <= 0.15;
-  const days = last.date ? Math.max(1, Math.round((Date.parse(date) - Date.parse(last.date)) / DAY)) : 10;
-  return change >= -0.05 && change <= 0.003 + 0.0008 * days;
-}
 const nextWeekday = (iso) => { let t = Date.parse(`${iso}T00:00:00Z`) + DAY; while (isWeekend(isoDay(t))) t += DAY; return isoDay(t); };
 
 /**
